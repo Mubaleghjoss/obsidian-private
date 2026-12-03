@@ -43,7 +43,11 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=[
+        'numpy', 'pandas', 'scipy', 'matplotlib',
+        'pytest', 'IPython', 'jupyter', 'notebook', 'jedi',
+        'setuptools', 'pkg_resources', 'pip', 'wheel',
+    ],
     noarchive=False,
     optimize=0,
 )
