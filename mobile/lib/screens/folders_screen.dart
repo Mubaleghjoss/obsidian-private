@@ -4,6 +4,9 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:open_filex/open_filex.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../services/vault_database.dart';
@@ -33,6 +36,9 @@ class _FoldersScreenState extends State<FoldersScreen> {
   bool _scanning = false;
   String _scanLabel = '';
   String _updateStatus = '';
+  String? _pendingApkUrl;
+  String? _pendingTag;
+  bool _updating = false;
 
   @override
   void initState() {
@@ -99,8 +105,29 @@ class _FoldersScreenState extends State<FoldersScreen> {
     });
   }
 
+  bool _isNewerVersion(String latestTag, String current) {
+    List<int> parse(String s) => s
+        .replaceFirst(RegExp(r'^v', caseSensitive: false), '')
+        .split('.')
+        .map((e) => int.tryParse(e.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0)
+        .toList();
+    final a = parse(latestTag);
+    final b = parse(current);
+    final len = a.length > b.length ? a.length : b.length;
+    for (var i = 0; i < len; i++) {
+      final av = i < a.length ? a[i] : 0;
+      final bv = i < b.length ? b[i] : 0;
+      if (av != bv) return av > bv;
+    }
+    return false;
+  }
+
   Future<void> _checkUpdate() async {
-    setState(() => _updateStatus = 'Memeriksa rilis terbaru…');
+    setState(() {
+      _updateStatus = 'Memeriksa rilis terbaru…';
+      _pendingApkUrl = null;
+      _pendingTag = null;
+    });
     try {
       final resp = await http
           .get(
@@ -112,16 +139,68 @@ class _FoldersScreenState extends State<FoldersScreen> {
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body) as Map<String, dynamic>;
         final tag = (data['tag_name'] as String?) ?? '';
+        final assets = (data['assets'] as List<dynamic>?) ?? const [];
+        String? apkUrl;
+        for (final a in assets) {
+          if (a is Map<String, dynamic> && (a['name'] as String?) == 'ObsidianSaku.apk') {
+            apkUrl = a['browser_download_url'] as String?;
+            break;
+          }
+        }
+        final hasNewer = tag.isNotEmpty && _isNewerVersion(tag, _appVersion);
         setState(() {
-          _updateStatus = tag.isEmpty
-              ? 'Versi terpasang: v$_appVersion'
-              : 'Versi terpasang: v$_appVersion · Rilis GitHub terbaru: $tag';
+          if (hasNewer && apkUrl != null) {
+            _pendingApkUrl = apkUrl;
+            _pendingTag = tag;
+            _updateStatus = 'Versi baru tersedia: $tag (saat ini v$_appVersion)';
+          } else {
+            _updateStatus = tag.isEmpty
+                ? 'Versi terpasang: v$_appVersion'
+                : 'Sudah versi terbaru (v$_appVersion)';
+          }
         });
       } else {
         setState(() => _updateStatus = 'Gagal memeriksa update (HTTP ${resp.statusCode})');
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) setState(() => _updateStatus = 'Tidak terhubung ke internet.');
+    }
+  }
+
+  Future<void> _downloadAndInstallUpdate() async {
+    final url = _pendingApkUrl;
+    if (url == null || _updating) return;
+    setState(() {
+      _updating = true;
+      _updateStatus = 'Mengunduh ObsidianSaku.apk ($_pendingTag)…';
+    });
+    try {
+      final resp = await http.get(Uri.parse(url)).timeout(const Duration(minutes: 3));
+      if (resp.statusCode != 200) {
+        if (mounted) {
+          setState(() {
+            _updating = false;
+            _updateStatus = 'Gagal mengunduh APK (HTTP ${resp.statusCode})';
+          });
+        }
+        return;
+      }
+      final tmp = await getTemporaryDirectory();
+      final apkFile = File(p.join(tmp.path, 'ObsidianSaku-update.apk'));
+      await apkFile.writeAsBytes(resp.bodyBytes, flush: true);
+      if (!mounted) return;
+      setState(() {
+        _updating = false;
+        _updateStatus = 'Membuka pemasang pembaruan…';
+      });
+      await OpenFilex.open(apkFile.path);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _updating = false;
+          _updateStatus = 'Gagal mengunduh pembaruan: $e';
+        });
+      }
     }
   }
 
@@ -244,10 +323,15 @@ class _FoldersScreenState extends State<FoldersScreen> {
                   ? 'Sinkron rilis: github.com/$_repo'
                   : _updateStatus,
             ),
-            trailing: TextButton(
-              onPressed: _checkUpdate,
-              child: const Text('Cek Update'),
-            ),
+            trailing: _pendingApkUrl != null
+                ? FilledButton(
+                    onPressed: _updating ? null : _downloadAndInstallUpdate,
+                    child: Text(_updating ? 'Mengunduh…' : 'Pasang'),
+                  )
+                : TextButton(
+                    onPressed: _updating ? null : _checkUpdate,
+                    child: const Text('Cek Update'),
+                  ),
           ),
         ],
       ),
