@@ -30,8 +30,24 @@ class VaultDatabase {
   VaultDatabase._();
   static final VaultDatabase instance = VaultDatabase._();
 
+  static const String androidInternalRoot = '/storage/emulated/0';
   static const _keyFolders = 'indexed_folders_v1';
   static const _keyTheme = 'theme_mode_v1';
+
+  static bool shouldSkipDir(String dirPath) {
+    final norm = dirPath.replaceAll('\\', '/');
+    final base = p.basename(norm);
+    if (base.isEmpty) return false;
+    if (base.startsWith('.')) return true;
+    final lower = norm.toLowerCase();
+    if (lower.endsWith('/android/data') ||
+        lower.endsWith('/android/obb') ||
+        lower.endsWith('/android/sandbox')) {
+      return true;
+    }
+    if (base == 'node_modules' || base == 'thumbnails') return true;
+    return false;
+  }
 
   Database? _db;
   Directory? _notesDir;
@@ -256,23 +272,34 @@ class VaultDatabase {
       }
     }
 
-    // 2. Indeks ulang folder HP yang dipilih pengguna
+    // 2. Indeks ulang folder HP yang dipilih pengguna (termasuk root /storage/emulated/0)
     final folders = await getFolders();
     for (final folder in folders) {
-      final dir = Directory(folder);
-      if (!await dir.exists()) continue;
-      try {
-        await for (final entity in dir.list(recursive: true, followLinks: false)) {
-          if (entity is! File) continue;
-          final base = p.basename(entity.path);
-          if (base.startsWith('.')) continue;
-          if (!DocumentExtractor.isSupported(entity.path)) continue;
-          count++;
-          onProgress?.call(count, base);
-          await _indexSingleFile(d, entity, rootPath: folder, isLocalNote: false);
+      final rootDir = Directory(folder);
+      if (!await rootDir.exists()) continue;
+
+      final queue = <Directory>[rootDir];
+      while (queue.isNotEmpty) {
+        final current = queue.removeAt(0);
+        try {
+          await for (final entity in current.list(recursive: false, followLinks: false)) {
+            if (entity is Directory) {
+              if (!shouldSkipDir(entity.path)) {
+                queue.add(entity);
+              }
+              continue;
+            }
+            if (entity is! File) continue;
+            final base = p.basename(entity.path);
+            if (base.startsWith('.')) continue;
+            if (!DocumentExtractor.isSupported(entity.path)) continue;
+            count++;
+            onProgress?.call(count, base);
+            await _indexSingleFile(d, entity, rootPath: folder, isLocalNote: false);
+          }
+        } catch (_) {
+          // Lewati folder yang dibatasi sistem Android (misal Android/data) tanpa menghentikan scan
         }
-      } catch (_) {
-        // Lewati subfolder yang dibatasi sistem Android
       }
     }
     return count;

@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:obsidian_mobile/models/doc_entry.dart';
 import 'package:obsidian_mobile/services/document_extractor.dart';
+import 'package:obsidian_mobile/services/vault_database.dart';
 
 void main() {
   test('DocEntry snippetFor centers around matching query', () {
@@ -50,5 +51,13 @@ void main() {
     } finally {
       await dir.delete(recursive: true);
     }
+  });
+
+  test('VaultDatabase.shouldSkipDir protects Android system & hidden folders', () {
+    expect(VaultDatabase.shouldSkipDir('/storage/emulated/0/Android/data'), isTrue);
+    expect(VaultDatabase.shouldSkipDir('/storage/emulated/0/Android/obb'), isTrue);
+    expect(VaultDatabase.shouldSkipDir('/storage/emulated/0/.thumbnails'), isTrue);
+    expect(VaultDatabase.shouldSkipDir('/storage/emulated/0/Download'), isFalse);
+    expect(VaultDatabase.shouldSkipDir('/storage/emulated/0/Documents'), isFalse);
   });
 }

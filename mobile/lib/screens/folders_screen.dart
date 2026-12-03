@@ -85,6 +85,49 @@ class _FoldersScreenState extends State<FoldersScreen> {
     await _rescan();
   }
 
+  Future<void> _addRootStorage() async {
+    final granted = await _ensureStoragePermission();
+    if (!granted) {
+      if (!mounted) return;
+      final open = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Izin Akses Semua Berkas'),
+          content: const Text(
+            'Untuk membaca folder root memori HP (/storage/emulated/0), aktifkan izin "Izinkan pengelolaan semua berkas" untuk Obsidian Saku di Pengaturan.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Buka Pengaturan'),
+            ),
+          ],
+        ),
+      );
+      if (open == true) {
+        await openAppSettings();
+      }
+      return;
+    }
+
+    const root = VaultDatabase.androidInternalRoot;
+    if (!await Directory(root).exists()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Folder root memori HP tidak ditemukan.')),
+        );
+      }
+      return;
+    }
+
+    await VaultDatabase.instance.addFolder(root);
+    await _rescan();
+  }
+
   Future<void> _rescan() async {
     setState(() {
       _scanning = true;
@@ -252,9 +295,14 @@ class _FoldersScreenState extends State<FoldersScreen> {
                   runSpacing: 8,
                   children: [
                     FilledButton.icon(
+                      onPressed: _scanning ? null : _addRootStorage,
+                      icon: const Icon(Icons.smartphone_outlined, size: 18),
+                      label: const Text('Root Memori HP'),
+                    ),
+                    OutlinedButton.icon(
                       onPressed: _scanning ? null : _pickFolder,
                       icon: const Icon(Icons.create_new_folder_outlined, size: 18),
-                      label: const Text('Pilih Folder HP'),
+                      label: const Text('Pilih Folder'),
                     ),
                     OutlinedButton.icon(
                       onPressed: _scanning ? null : _rescan,
