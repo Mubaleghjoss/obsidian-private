@@ -1,0 +1,256 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:permission_handler/permission_handler.dart';
+
+import '../services/vault_database.dart';
+
+class FoldersScreen extends StatefulWidget {
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode> onThemeChanged;
+  final VoidCallback onIndexUpdated;
+
+  const FoldersScreen({
+    super.key,
+    required this.themeMode,
+    required this.onThemeChanged,
+    required this.onIndexUpdated,
+  });
+
+  @override
+  State<FoldersScreen> createState() => _FoldersScreenState();
+}
+
+class _FoldersScreenState extends State<FoldersScreen> {
+  static const _appVersion = '1.0.0';
+  static const _repo = 'Mubaleghjoss/obsidian-private';
+
+  List<String> _folders = [];
+  VaultStats _stats = const VaultStats();
+  bool _scanning = false;
+  String _scanLabel = '';
+  String _updateStatus = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final f = await VaultDatabase.instance.getFolders();
+    final s = await VaultDatabase.instance.stats();
+    if (!mounted) return;
+    setState(() {
+      _folders = f;
+      _stats = s;
+    });
+  }
+
+  Future<bool> _ensureStoragePermission() async {
+    if (!Platform.isAndroid) return true;
+    var status = await Permission.manageExternalStorage.status;
+    if (status.isGranted) return true;
+    status = await Permission.manageExternalStorage.request();
+    if (status.isGranted) return true;
+    final legacy = await Permission.storage.request();
+    return legacy.isGranted;
+  }
+
+  Future<void> _pickFolder() async {
+    final granted = await _ensureStoragePermission();
+    if (!granted && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Izin akses berkas diperlukan agar folder HP bisa dipindai.'),
+        ),
+      );
+      return;
+    }
+    // ignore: deprecated_member_use
+    final selected = await FilePicker.getDirectoryPath(
+      dialogTitle: 'Pilih folder dokumen di HP',
+    );
+    if (selected == null || selected.trim().isEmpty) return;
+    await VaultDatabase.instance.addFolder(selected.trim());
+    await _rescan();
+  }
+
+  Future<void> _rescan() async {
+    setState(() {
+      _scanning = true;
+      _scanLabel = 'Menyiapkan pemindaian…';
+    });
+    final total = await VaultDatabase.instance.rescanAll(
+      onProgress: (n, name) {
+        if (!mounted) return;
+        setState(() => _scanLabel = 'Memindai ($n): $name');
+      },
+    );
+    await _load();
+    widget.onIndexUpdated();
+    if (!mounted) return;
+    setState(() {
+      _scanning = false;
+      _scanLabel = 'Selesai memindai $total berkas.';
+    });
+  }
+
+  Future<void> _checkUpdate() async {
+    setState(() => _updateStatus = 'Memeriksa rilis terbaru…');
+    try {
+      final resp = await http
+          .get(
+            Uri.parse('https://api.github.com/repos/$_repo/releases/latest'),
+            headers: {'Accept': 'application/vnd.github+json'},
+          )
+          .timeout(const Duration(seconds: 10));
+      if (!mounted) return;
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final tag = (data['tag_name'] as String?) ?? '';
+        setState(() {
+          _updateStatus = tag.isEmpty
+              ? 'Versi terpasang: v$_appVersion'
+              : 'Versi terpasang: v$_appVersion · Rilis GitHub terbaru: $tag';
+        });
+      } else {
+        setState(() => _updateStatus = 'Gagal memeriksa update (HTTP ${resp.statusCode})');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _updateStatus = 'Tidak terhubung ke internet.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Folder & Pengaturan'),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.45)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Ringkasan Indeks HP',
+                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${_stats.total} total berkas · ${_stats.pdf} PDF · ${_stats.word} Word · ${_stats.excel} Excel · ${_stats.ppt} PPT · ${_stats.notes} Catatan',
+                  style: theme.textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+                ),
+                if (_scanning || _scanLabel.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  if (_scanning) const LinearProgressIndicator(),
+                  const SizedBox(height: 6),
+                  Text(
+                    _scanLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(color: cs.primary),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _scanning ? null : _pickFolder,
+                      icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+                      label: const Text('Pilih Folder HP'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _scanning ? null : _rescan,
+                      icon: const Icon(Icons.refresh, size: 18),
+                      label: const Text('Pindai Ulang'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          Text(
+            'Folder Terdaftar',
+            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 6),
+          if (_folders.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Text(
+                'Belum ada folder HP dipilih. Tekan "Pilih Folder HP" untuk memindai Download, Documents, atau folder WhatsApp.',
+                style: theme.textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+              ),
+            )
+          else
+            ..._folders.map(
+              (f) => ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(f, maxLines: 2, overflow: TextOverflow.ellipsis),
+                trailing: IconButton(
+                  tooltip: 'Hapus dari daftar',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: _scanning
+                      ? null
+                      : () async {
+                          await VaultDatabase.instance.removeFolder(f);
+                          await _load();
+                          widget.onIndexUpdated();
+                        },
+                ),
+              ),
+            ),
+          const Divider(height: 28),
+          Text(
+            'Tampilan',
+            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          SegmentedButton<ThemeMode>(
+            segments: const [
+              ButtonSegment(value: ThemeMode.system, label: Text('Sistem')),
+              ButtonSegment(value: ThemeMode.light, label: Text('Terang')),
+              ButtonSegment(value: ThemeMode.dark, label: Text('Gelap')),
+            ],
+            selected: {widget.themeMode},
+            onSelectionChanged: (s) => widget.onThemeChanged(s.first),
+          ),
+          const Divider(height: 28),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Obsidian Saku v$_appVersion'),
+            subtitle: Text(
+              _updateStatus.isEmpty
+                  ? 'Sinkron rilis: github.com/$_repo'
+                  : _updateStatus,
+            ),
+            trailing: TextButton(
+              onPressed: _checkUpdate,
+              child: const Text('Cek Update'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
