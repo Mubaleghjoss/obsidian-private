@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vault Pengetahuan — Peramban Lokal</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<div id="boot" class="boot"><div class="spin"></div><p>Memuat vault…</p></div>
+
+<header class="top">
+  <div class="brand">
+    <span class="dot"></span>
+    <div>
+      <h1>Vault Pengetahuan</h1>
+      <p id="rootPath" class="path">—</p>
+    </div>
+  </div>
+
+  <div class="omni">
+    <input id="q" type="search" placeholder="Cari isi dokumen PDF, Word, Excel, PPT, Catatan… (Ctrl+K)"
+           autocomplete="off" spellcheck="false" aria-label="Cari isi materi">
+    <kbd class="hint">Ctrl K</kbd>
+    <span id="qCount" class="qcount"></span>
+  </div>
+
+  <div class="tools">
+    <button id="noteQuickBtn" class="btn" type="button" onclick="document.getElementById('noteBtn').click()">＋ Catatan</button>
+    <button id="shareQuickBtn" class="btn ghost" type="button" onclick="document.getElementById('pkgBtn').click()" title="Bagikan file atau paket Vault">📤 Bagikan</button>
+    <button id="calendarBtn" class="btn ghost" type="button">Kalender</button>
+
+    <div class="menu-dropdown-wrapper secondary-tool">
+      <button id="mainMenuBtn" class="btn ghost menu-trigger" title="Pengaturan &amp; alat">
+        <span class="ico">☰</span> <span>Menu</span> <span class="caret">▾</span>
+      </button>
+      <div id="mainDropdown" class="dropdown-menu" hidden>
+        <div class="dd-group">FOLDER &amp; INDEKS</div>
+        <button class="dd-item" id="menuFolder">
+          <span class="dd-ico">📁</span>
+          <div class="dd-info"><strong>Pilih Folder Dokumen</strong><small>Buka folder PDF, Word, Excel, PPT, Catatan</small></div>
+        </button>
+        <button class="dd-item" id="menuSync">
+          <span class="dd-ico">⟳</span>
+          <div class="dd-info"><strong>Indeks Ulang Dokumen</strong><small>Perbarui pencarian &amp; daftar berkas</small></div>
+        </button>
+
+        <div class="dd-group">TAMPILAN &amp; BANTUAN</div>
+        <button class="dd-item" id="menuTheme">
+          <span class="dd-ico">◐</span>
+          <div class="dd-info"><strong>Ganti Tema</strong><small>Mode gelap / terang</small></div>
+        </button>
+        <button class="dd-item" id="menuLayout">
+          <span class="dd-ico">⤢</span>
+          <div class="dd-info"><strong>Reset Tata Letak</strong><small>Kembalikan ukuran panel</small></div>
+        </button>
+        <button class="dd-item" id="menuHelp">
+          <span class="dd-ico">?</span>
+          <div class="dd-info"><strong>Panduan Singkat</strong><small>Cara baca, catat, dan bagikan</small></div>
+        </button>
+        <button class="dd-item" id="menuUpdate">
+          <span class="dd-ico">↑</span>
+          <div class="dd-info"><strong>Cek Update Aplikasi</strong><small id="menuUpdateSub">Versi terpasang</small></div>
+        </button>
+      </div>
+    </div>
+
+    <div style="display:none">
+      <button id="syncBtn"></button>
+      <span id="syncIco"></span><span id="syncTxt"></span>
+      <button id="layoutBtn"></button>
+      <button id="themeBtn"></button>
+      <button id="helpBtn"></button>
+      <button id="noteBtn"></button>
+      <button id="folderBtn"></button>
+      <span id="folderLabel"></span>
+      <button id="pkgBtn"></button>
+      <button id="menuCalendar" onclick="document.getElementById('calendarBtn').click()"></button>
+    </div>
+  </div>
+</header>
+
+<div id="syncBar" class="syncbar" hidden><span id="syncMsg"></span>
+  <button id="syncRun" class="mini">Bangun sekarang</button>
+  <button id="syncHide" class="mini ghost">Tutup</button>
+</div>
+
+<div id="dock" class="dock" hidden></div>
+
+<main id="grid" class="grid">
+  <aside id="wSide" class="widget side" data-w="side">
+    <div class="whead">
+      <span class="wtitle"><span class="wico">▤</span> Berkas &amp; Pencarian</span>
+      <span class="wacts">
+        <button class="wbtn" data-act="full" title="Layar penuh">⛶</button>
+        <button class="wbtn" data-act="max" title="Perbesar panel">▣</button>
+        <button class="wbtn" data-act="min" title="Perkecil ke bilah bawah">▁</button>
+      </span>
+    </div>
+    <div class="wbody">
+      <div id="stats" class="stats"></div>
+
+      <nav class="tabs" role="tablist">
+        <button class="tab on" data-tab="files" role="tab">Berkas</button>
+        <button class="tab" data-tab="hits" role="tab">Hasil cari <span id="hitN" class="pill">0</span></button>
+      </nav>
+
+      <div id="panelFiles" class="pane">
+        <div class="filters">
+          <select id="sortBy" class="sel" aria-label="Urutan daftar berkas">
+            <option value="title">Urut nama</option>
+            <option value="size">Terbesar</option>
+          </select>
+        </div>
+        <div id="tree" class="tree"></div>
+      </div>
+
+      <div id="panelHits" class="pane" hidden>
+        <div id="hits" class="hits"><p class="empty">Ketik di kotak pencarian untuk menelusuri isi materi.</p></div>
+      </div>
+    </div>
+  </aside>
+
+  <div id="splitL" class="split" role="separator" aria-orientation="vertical"
+       tabindex="0" aria-label="Ubah lebar panel berkas" title="Seret untuk mengubah lebar (klik ganda = reset)"></div>
+
+  <section id="wReader" class="widget readerw" data-w="reader">
+    <div class="whead">
+      <span class="wtitle"><span class="wico">▦</span> <span id="readerTitle">Pembaca Dokumen</span></span>
+      <span class="wacts">
+        <button class="wbtn" data-act="full" title="Layar penuh">⛶</button>
+        <button class="wbtn" data-act="max" title="Perbesar panel">▣</button>
+        <button class="wbtn" data-act="min" title="Perkecil ke bilah bawah">▁</button>
+      </span>
+    </div>
+    <div id="reader" class="wbody reader">
+      <div class="rempty">
+        <h2>Pilih atau cari dokumen</h2>
+        <p>Klik berkas di panel kiri atau ketik kata kunci di kotak pencarian atas untuk membaca isi PDF, Word, Excel, PowerPoint, atau catatan Markdown.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Modal Catatan / Notepad / Notulen Terstruktur -->
+<div id="noteModal" class="modal" hidden>
+  <div class="card note-card">
+    <div class="note-modal-head">
+      <h2 id="noteModalTitle">Catatan Baru</h2>
+      <div class="note-mode-switch" id="noteModeSwitch" role="tablist" aria-label="Mode catatan">
+        <button type="button" class="mini mode-btn on" data-note-mode="notepad">📝 Notepad Cepat</button>
+        <button type="button" class="mini ghost mode-btn" data-note-mode="notulen">📋 Notulen Rapat</button>
+      </div>
+      <span id="noteDraftBadge" class="draft-badge" hidden>Draft tersimpan lokal</span>
+    </div>
+    <button id="noteFull" class="x note-full" title="Layar penuh">⛶</button>
+    <button id="noteX" class="x" style="right:48px">✕</button>
+
+    <form id="noteForm">
+      <div class="note-grid" id="noteBasicGrid">
+        <label>Judul<input id="noteTitle" required maxlength="200" placeholder="Judul catatan…"></label>
+        <label>Tanggal<input id="noteDate" required type="date"></label>
+        <label>Folder di Vault<select id="noteFolder"><option value="Notulen">Notulen</option></select></label>
+      </div>
+
+      <div id="notulenExtraFields" hidden>
+        <div class="note-grid">
+          <label>Waktu (opsional)<input id="noteTime" type="time"></label>
+          <label>Tempat<input id="notePlace" maxlength="500"></label>
+          <label>Agenda<input id="noteAgenda" maxlength="500"></label>
+          <label>Notulis<input id="noteNotulis" maxlength="200"></label>
+          <label>Moderator<input id="noteModerator" maxlength="200"></label>
+        </div>
+        <fieldset>
+          <legend>Peserta musyawarah</legend>
+          <div id="participantChoices" class="participant-choices"></div>
+          <div class="inline-add">
+            <input id="participantNew" maxlength="200" placeholder="Tambah nama ke direktori">
+            <button id="participantAdd" class="btn ghost" type="button">Tambah</button>
+          </div>
+          <label>Peserta tambahan (satu nama per baris)<textarea id="noteParticipants" rows="2"></textarea></label>
+        </fieldset>
+      </div>
+
+      <label id="noteEditorWrap">
+        <span id="noteBodyLabel">Isi Catatan</span>
+        <div class="editor-toolbar" role="toolbar" aria-label="Format catatan">
+          <button type="button" data-editor-command="bold"><b>B</b></button>
+          <button type="button" data-editor-command="italic"><i>I</i></button>
+          <button type="button" data-editor-command="underline"><u>U</u></button>
+          <button type="button" data-editor-command="insertUnorderedList">• Daftar</button>
+          <button type="button" data-editor-command="insertOrderedList">1. Daftar</button>
+          <button type="button" data-editor-command="undo">↶</button>
+          <button type="button" data-editor-command="redo">↷</button>
+          <button type="button" id="editorTable">Tabel</button>
+          <label class="mini ghost editor-img-btn" title="Sisipkan gambar">🖼 Gambar<input id="editorImageInput" type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif" hidden></label>
+        </div>
+        <div id="noteEditor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Tulis catatan di sini…"></div>
+        <textarea id="noteContent" rows="12" hidden placeholder="Tulis atau edit Markdown di sini…"></textarea>
+      </label>
+
+      <div id="notulenBottomFields" hidden>
+        <label>Keputusan<textarea id="noteDecisions" rows="3"></textarea></label>
+        <label>Tindak lanjut<textarea id="noteFollowups" rows="3"></textarea></label>
+        <fieldset>
+          <legend>Tabel Tambahan</legend>
+          <div id="noteTables"></div>
+          <button id="tableAdd" class="btn ghost" type="button">＋ Tambah tabel</button>
+          <p class="note-help">Header dan setiap baris dipisahkan tanda |. Pipe di isi sel akan diamankan saat disimpan.</p>
+        </fieldset>
+        <label>Dokumentasi foto tambahan (JPG, PNG, WEBP, GIF; maks. 5 MB/foto)<input id="notePhotos" type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif"></label>
+      </div>
+
+      <div class="note-actions-row">
+        <button id="addTodo" class="btn ghost" type="button">＋ Tugas / Checklist</button>
+        <button id="noteSaveBtn" class="btn" type="submit">💾 Simpan Catatan</button>
+        <button id="noteSaveAs" class="btn ghost" type="button">Simpan di folder lain…</button>
+        <button id="noteClearDraft" class="btn ghost" type="button" hidden>Hapus Draft</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Kalender -->
+<div id="calendarModal" class="modal" hidden><div class="card calendar-card calendar-full"><h2>Kalender Kegiatan</h2><button id="calendarX" class="x" aria-label="Tutup">✕</button><div class="calendar-nav"><button id="calendarPrev" type="button" aria-label="Bulan sebelumnya">‹</button><strong id="calendarMonth"></strong><button id="calendarNext" type="button" aria-label="Bulan berikutnya">›</button><button id="calendarToday" type="button">Hari ini</button><button id="calendarPasteImport" class="btn ghost" type="button">Paste / Impor Agenda</button><button id="calendarOpenFolder" class="btn ghost" type="button" title="Buka lokasi file jadwal Markdown">📁 Buka Folder Jadwal</button></div><div class="calendar-weekdays" aria-hidden="true"><span>Sen</span><span>Sel</span><span>Rab</span><span>Kam</span><span>Jum</span><span>Sab</span><span>Min</span></div><div id="calendarGrid" class="calendar-grid"></div><div id="calendarQuickPopup" class="calendar-quick-popup" hidden role="dialog" aria-modal="true"><strong id="calendarQuickDateLabel"></strong><form id="calendarForm"><input id="calendarPath" type="hidden"><input id="calendarDate" type="hidden" required><label>Nama kegiatan<input id="calendarTitle" required></label><button class="btn" type="submit">Simpan</button><button id="calendarDetailsToggle" type="button" aria-expanded="false">+ Tambahkan detail</button><div id="calendarOptionalDetails" hidden><label>Jam (opsional)<input id="calendarTime" type="time"></label><label>Lokasi (opsional)<input id="calendarLocation"></label><label>Penanggung jawab / PJ (opsional)<input id="calendarPerson"></label><label>Catatan (opsional)<textarea id="calendarNotes"></textarea></label></div><button id="calendarDelete" type="button" hidden disabled>Hapus kegiatan</button></form></div></div></div>
+
+<div id="calendarImportModal" class="modal" hidden><div class="card feature-card calendar-import-card"><h2>Paste / Impor Agenda</h2><button id="calendarImportX" class="x" aria-label="Tutup">✕</button><p class="feature-note">Format: baris tanggal tanpa tanda <code>*</code>, lalu setiap kegiatan diawali <code>- </code>. Pratinjau tidak menyimpan apa pun.</p><textarea id="calendarImportText" rows="14" placeholder="Senin, 26 Oktober 2026&#10;- TKA Wajib&#10;- Rapat Ulil Amri dan Staf&#10;&#10;Selasa, 27 Oktober 2026&#10;- KBM Sekolah"></textarea><div class="imp-row"><button id="calendarImportPreview" class="btn ghost" type="button">Pratinjau Agenda</button><button id="calendarImportConfirm" class="btn" type="button" disabled>Impor ke Kalender</button></div><div id="calendarImportOut" aria-live="polite"></div></div></div>
+
+<!-- Modal Pusat Bagikan (File Satuan & Paket Vault) -->
+<div id="pkgModal" class="modal" hidden>
+  <div class="card feature-card">
+    <h2>📤 Bagikan File &amp; Vault</h2>
+    <button id="pkgX" class="x">✕</button>
+
+    <div id="shareActiveBox" class="share-box" hidden>
+      <h3>File Sedang Dibaca: <span id="shareActiveTitle"></span></h3>
+      <p class="feature-note" id="shareActivePath"></p>
+      <div class="imp-row">
+        <a id="shareDownloadBtn" class="btn" href="#" download>⬇ Unduh File Asli</a>
+        <button id="shareZipOneBtn" class="btn ghost" type="button">📦 Buat ZIP (+ Lampiran) di Desktop</button>
+        <button id="shareCopyTextBtn" class="btn ghost" type="button">📋 Salin Isi Teks</button>
+        <button id="shareRevealOneBtn" class="btn ghost" type="button">📁 Buka Lokasi File</button>
+      </div>
+      <div id="shareOneOut" style="margin-top:10px"></div>
+    </div>
+
+    <div class="share-box">
+      <h3>Bagikan Seluruh Vault (.zip) ke Laptop Lain</h3>
+      <form id="pkgForm">
+        <input id="pkgOut" placeholder="Folder tujuan (kosong = Desktop)">
+        <input id="pkgName" placeholder="Nama berkas ZIP (kosong = otomatis)">
+        <label class="imp-check"><input id="pkgVault" type="checkbox" checked> Sertakan seluruh Vault (catatan &amp; dokumen)</label>
+        <label class="imp-check"><input id="pkgApp" type="checkbox" checked> Sertakan aplikasi ObsidianViewer.exe bila tersedia</label>
+        <label class="imp-check"><input id="pkgSources" type="checkbox"> Sertakan sumber asli (opsional)</label>
+        <button id="pkgRun" class="btn" type="submit">Buat Paket .zip</button>
+      </form>
+      <p class="feature-note">Paket berisi installer portabel untuk dibuka di laptop lain tanpa menimpa Vault yang sudah ada.</p>
+      <div id="pkgOut2"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Folder Dokumen -->
+<div id="folderModal" class="modal" hidden>
+  <div class="card feature-card">
+    <h2>📁 Folder Dokumen</h2>
+    <button id="folderX" class="x" title="Tutup">✕</button>
+    <p class="feature-note">
+      Pilih folder berisi <b>PDF, Word, Excel, PowerPoint, TXT, atau Catatan Markdown</b>. Seluruh isi dokumen otomatis diindeks agar mudah dicari dan dibaca.
+    </p>
+    <label>
+      Lokasi folder aktif:
+      <input id="folderInput" type="text" placeholder="Contoh: E:\obsidian\Vault" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="folder-quick-btns" style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+      <button type="button" class="mini ghost" id="folderPickVault">📁 Default Vault</button>
+      <button type="button" class="mini ghost" id="folderPickAFBS">📁 SMA AFBS</button>
+      <button type="button" class="mini ghost" id="folderPickInbox">📥 Inbox-Sumber</button>
+    </div>
+    <div class="imp-row" style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
+      <button id="folderScanBtn" class="btn" type="button">🔍 Scan Dokumen Sekarang</button>
+      <button id="folderExtractBtn" class="btn ghost" type="button" title="Bangun catatan Obsidian .md lengkap ke Vault">⚡ Ekstrak ke Catatan (.md)</button>
+    </div>
+    <div id="folderScanStatus" class="folder-status" style="margin-top:14px"></div>
+  </div>
+</div>
+
+<!-- Modal Bantuan -->
+<div id="help" class="modal" hidden>
+  <div class="card">
+    <h2>Panduan Singkat</h2>
+    <button id="helpX" class="x" title="Tutup" aria-label="Tutup">✕</button>
+    <h3>1. Membaca &amp; Mencari Dokumen</h3>
+    <ul>
+      <li>Ketik kata kunci di kotak pencarian atas (<code>Ctrl+K</code>) untuk mencari langsung di dalam isi PDF, Word, Excel, PowerPoint, dan catatan.</li>
+      <li>Pilih hasil untuk membaca isinya, atau klik <b>▶ Buka Dokumen Asli</b> untuk membuka file dengan aplikasi bawaan Windows.</li>
+    </ul>
+    <h3>2. Membuat &amp; Mengedit Catatan (Notepad / Notulen)</h3>
+    <ul>
+      <li>Klik <b>＋ Catatan</b> di kanan atas untuk menulis catatan cepat seperti Notepad, atau pilih mode <b>📋 Notulen Rapat</b> untuk format rapat lengkap.</li>
+      <li>Draft otomatis tersimpan di browser agar tulisan aman jika tidak sengaja tertutup.</li>
+      <li>Saat membaca catatan <code>.md</code>, klik <b>✎ Edit Catatan</b> untuk mengubah isinya langsung.</li>
+    </ul>
+    <h3>3. Berbagi File</h3>
+    <ul>
+      <li>Klik <b>📤 Bagikan</b> saat membaca dokumen untuk mengunduh file asli, membuat <code>.zip</code> beserta lampiran gambar ke Desktop, atau menyalin isi teksnya.</li>
+      <li>Untuk memindahkan seluruh catatan ke laptop lain, gunakan bagian <b>Bagikan Seluruh Vault (.zip)</b>.</li>
+    </ul>
+    <h3>Pintasan</h3>
+    <ul>
+      <li><code>Ctrl K</code> fokus pencarian · <code>/</code> fokus pencarian · <code>Esc</code> tutup modal / pembaca</li>
+    </ul>
+    <button id="helpClose" class="btn">Tutup</button>
+  </div>
+</div>
+
+<!-- Modal Pembaruan Aplikasi (GitHub Releases) -->
+<div id="updateModal" class="modal" hidden>
+  <div class="modal-box" style="max-width:520px">
+    <button id="updateX" class="x" aria-label="Tutup">×</button>
+    <h2>Pembaruan Aplikasi</h2>
+    <p id="updateMeta" class="muted">Memeriksa versi terpasang…</p>
+    <div id="updateResult" style="margin:12px 0"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+      <button id="updateCheckBtn" type="button" class="btn">⟳ Cek Update Sekarang</button>
+      <button id="updateApplyBtn" type="button" class="btn primary" hidden>⬇ Unduh &amp; Perbarui Sekarang</button>
+    </div>
+    <details style="margin-top:8px">
+      <summary style="cursor:pointer;font-size:13px;color:var(--muted)">Pengaturan Repo Private (opsional)</summary>
+      <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px">
+        <label style="font-size:12px">Repo GitHub
+          <input id="updateRepoInput" type="text" placeholder="Mubaleghjoss/obsidian-private" style="width:100%;margin-top:4px">
+        </label>
+        <label style="font-size:12px">Token GitHub (hanya jika repo bersifat private)
+          <input id="updateTokenInput" type="password" placeholder="ghp_... atau kosongkan jika repo public" style="width:100%;margin-top:4px">
+        </label>
+        <button id="updateSaveCfgBtn" type="button" class="mini">Simpan &amp; Cek Ulang</button>
+      </div>
+    </details>
+  </div>
+</div>
+
+<script src="/assets/layout.js"></script>
+<script src="/assets/app.js"></script>
+</body>
+</html>

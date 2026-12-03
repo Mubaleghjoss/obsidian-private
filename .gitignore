@@ -1,0 +1,27 @@
+# Python & virtualenv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# PyInstaller & installer build artifacts
+build/
+dist/
+build_exe/work/
+installer/Output/
+.cgr-*
+**/.cgr-*
+
+# Local user vault, inbox & runtime logs
+Vault/
+Inbox-Sumber/
+*.log
+viewer-error.log
+updater_config.json
+
+# Test / temporary outputs
+test-out/
+.pytest_cache/
+.index/
+_backup/
+00-INSTALL-TERBARU/
