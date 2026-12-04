@@ -441,12 +441,14 @@ class VaultIndex:
     def __init__(self, root: Path):
         self.root = root
         self.lock = threading.Lock()
+        self._build_lock = threading.Lock()
         self.stamp: tuple | None = None
         self.data: dict = {}
         self.scanning: bool = False
         self.scan_done: int = 0
         self.scan_total: int = 0
         self.scan_error: str = ""
+        self._cancel_gen: int = 0
         self._bg_thread: threading.Thread | None = None
 
     def _signature(self) -> tuple:
@@ -456,31 +458,47 @@ class VaultIndex:
                                   for p in files))
 
     def get(self) -> dict:
-        with self.lock:
+        with self._build_lock:
+            gen = self._cancel_gen
             sig = self._signature()
-            if sig != self.stamp:
-                self.data = self._build()
-                self.stamp = sig
+            if sig != self.stamp or not self.data:
+                built = self._build(gen)
+                if built is not None and gen == self._cancel_gen:
+                    with self.lock:
+                        self.data = built
+                        self.stamp = sig
             return self.data
 
     def invalidate(self) -> None:
-        with self.lock:
-            self.stamp = None
+        self._cancel_gen += 1
+        self.stamp = None
 
     def start_background_scan(self) -> None:
-        if self._bg_thread and self._bg_thread.is_alive():
-            return
+        self._cancel_gen += 1
+        gen = self._cancel_gen
         self.scanning = True
         self.scan_done = 0
+        self.scan_total = 0
         self.scan_error = ""
 
         def _worker():
             try:
-                self.get()
+                with self._build_lock:
+                    if gen != self._cancel_gen:
+                        return
+                    sig = self._signature()
+                    if sig != self.stamp or not self.data:
+                        built = self._build(gen)
+                        if built is not None and gen == self._cancel_gen:
+                            with self.lock:
+                                self.data = built
+                                self.stamp = sig
             except Exception as exc:
-                self.scan_error = f"{type(exc).__name__}: {exc}"
+                if gen == self._cancel_gen:
+                    self.scan_error = f"{type(exc).__name__}: {exc}"
             finally:
-                self.scanning = False
+                if gen == self._cancel_gen:
+                    self.scanning = False
 
         t = threading.Thread(target=_worker, daemon=True)
         self._bg_thread = t
@@ -523,7 +541,7 @@ class VaultIndex:
         )
         return conn
 
-    def _build(self) -> dict:
+    def _build(self, gen: int | None = None) -> dict | None:
         notes: dict[str, dict] = {}
         by_title: dict[str, str] = {}
         files = sorted(p for p in self.root.rglob("*")
@@ -544,6 +562,14 @@ class VaultIndex:
         pending_writes = 0
 
         for path in files:
+            if gen is not None and gen != self._cancel_gen:
+                if conn is not None:
+                    try:
+                        conn.commit()
+                        conn.close()
+                    except Exception:
+                        pass
+                return None
             rel = path.relative_to(self.root).as_posix()
             seen_rels.add(rel)
             st = path.stat()
