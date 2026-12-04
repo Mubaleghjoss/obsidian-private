@@ -495,6 +495,23 @@ class VaultIndex:
             "ready": self.stamp is not None and not self.scanning,
         }
 
+    def peek(self) -> tuple[dict, bool]:
+        if self.scanning:
+            if self.data:
+                return self.data, True
+            empty = {
+                "root": str(self.root),
+                "generated_at": "",
+                "stats": {"notes": 0, "links": 0, "unresolved": 0, "tags": 0, "words": 0, "folders": 0},
+                "folders": {},
+                "notes": {},
+                "by_title": {},
+                "tags": [],
+                "graph": {"nodes": [], "edges": []},
+            }
+            return empty, True
+        return self.get(), False
+
     def _open_cache(self):
         import sqlite3
         cache_dir = self.root / ".index"
@@ -1222,14 +1239,17 @@ class Handler(BaseHTTPRequestHandler):
             if u.path.startswith("/assets/"):
                 return self._asset(u.path[len("/assets/"):])
             if u.path == "/api/stats":
-                d = self.index.get()
+                d, scanning = self.index.peek()
                 return self._json({"stats": d["stats"], "root": d["root"],
                                    "tags": d["tags"],
                                    "generated_at": d["generated_at"],
                                    "sumber": self.sync.state()["total_sumber"],
-                                   "src": str(self.sync.src)})
+                                   "src": str(self.sync.src),
+                                   "scanning": scanning,
+                                   "scan_done": self.index.scan_done,
+                                   "scan_total": self.index.scan_total})
             if u.path == "/api/tree":
-                d = self.index.get()
+                d, _ = self.index.peek()
                 return self._json({"folders": d["folders"], "meta": FOLDER_META})
             if u.path == "/api/notulen/participants":
                 return self._json({"participants": self._participants_read()})

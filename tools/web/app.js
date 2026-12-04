@@ -85,10 +85,43 @@ async function boot() {
     $("#boot").classList.add("hide");
     setTimeout(() => { const b = $("#boot"); if (b) b.remove(); }, 500);
     checkSync(true);
+    if (stats.scanning) {
+      watchInitialFolderScan();
+    }
   } catch (e) {
     const b = $("#boot");
     b.innerHTML = connectionError("Gagal memuat vault", e);
     bindConnectionActions(b, boot);
+  }
+}
+
+let INITIAL_SCAN_WATCHING = false;
+async function watchInitialFolderScan() {
+  if (INITIAL_SCAN_WATCHING) return;
+  INITIAL_SCAN_WATCHING = true;
+  try {
+    while (true) {
+      const stInfo = await jget("/api/folder/status", { timeout: 30000 });
+      if (stInfo.scan_error) {
+        flash(`Gagal memindai folder: ${stInfo.scan_error}`, "err", 6000);
+        break;
+      }
+      if (stInfo.scanning) {
+        const done = stInfo.scan_done || 0;
+        const tot = stInfo.scan_total || 0;
+        const pct = tot > 0 ? Math.min(99, Math.round((done * 100) / tot)) : 0;
+        flash(tot > 0 ? `Memindai dokumen… ${done} / ${tot} berkas (${pct}%)` : "Menyiapkan indeks folder…", "");
+        await new Promise((r) => setTimeout(r, 1200));
+        continue;
+      }
+      flash(`Folder siap: ${stInfo.folder_name || "Vault"}`, "ok", 3500);
+      await reloadData();
+      break;
+    }
+  } catch (_) {
+    // abaikan error sementara saat polling latar belakang
+  } finally {
+    INITIAL_SCAN_WATCHING = false;
   }
 }
 
