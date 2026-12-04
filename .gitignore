@@ -18,6 +18,7 @@ Inbox-Sumber/
 *.log
 viewer-error.log
 updater_config.json
+viewer_config.json
 
 # Test / temporary outputs
 test-out/

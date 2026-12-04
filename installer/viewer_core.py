@@ -127,11 +127,17 @@ class ServerRunner:
             if not vault.is_dir():
                 self.error = f"Folder Vault tidak ada:\n{vault}"
                 return False
-            idx = serve.VaultIndex(vault)
+            saved_folder = serve.load_saved_folder(root)
+            active_vault = saved_folder if saved_folder is not None else vault
+            active_src = saved_folder if saved_folder is not None else source_dir(root)
+            idx = serve.VaultIndex(active_vault)
             idx.get()
             serve.Handler.index = idx
             serve.Handler.sync = serve.SourceSync(
-                root, source_dir(root), idx, enabled=True)
+                root, active_src, idx, enabled=True)
+            if saved_folder is not None:
+                serve.Handler.sync.stamp_file = saved_folder / ".index" / "viewer_src_sig.json"
+            serve.Handler.config_root = root
             serve.Handler.allow_reveal = True
             # Jangan pernah mengizinkan konfigurasi widget mengikat ke jaringan.
             if self.host != HOST:

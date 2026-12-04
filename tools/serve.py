@@ -778,6 +778,44 @@ def choose_source_dir(project: Path, vault: Path, requested: Path) -> Path:
         return vault.resolve()
     return requested
 
+
+def viewer_config_path(data_root: Path) -> Path:
+    return Path(data_root) / "viewer_config.json"
+
+
+def load_saved_folder(data_root: Path) -> Path | None:
+    cfg_file = viewer_config_path(data_root)
+    if not cfg_file.is_file():
+        return None
+    try:
+        data = json.loads(cfg_file.read_text("utf-8"))
+        raw = str(data.get("last_folder") or "").strip()
+        if raw:
+            p = Path(raw).resolve()
+            if p.is_dir():
+                return p
+    except Exception:
+        pass
+    return None
+
+
+def save_saved_folder(data_root: Path, folder: Path) -> Path:
+    cfg_file = viewer_config_path(data_root)
+    cfg_file.parent.mkdir(parents=True, exist_ok=True)
+    existing: dict = {}
+    if cfg_file.is_file():
+        try:
+            existing = json.loads(cfg_file.read_text("utf-8"))
+            if not isinstance(existing, dict):
+                existing = {}
+        except Exception:
+            existing = {}
+    existing["last_folder"] = str(Path(folder).resolve())
+    tmp = cfg_file.with_suffix(".tmp")
+    tmp.write_text(json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, cfg_file)
+    return cfg_file
+
 class SourceSync:
     """Pantau folder sumber; bangun ulang vault via tools/kb.py bila ada perubahan.
 
@@ -1044,6 +1082,7 @@ class Handler(BaseHTTPRequestHandler):
     index: VaultIndex          # disuntik saat pembuatan server
     sync: SourceSync
     allow_reveal: bool = True
+    config_root: Path | None = None
 
     def log_message(self, fmt, *args):      # ringkas: satu baris per permintaan
         try:
@@ -2411,6 +2450,7 @@ class Handler(BaseHTTPRequestHandler):
         self.index.root = target
         self.sync.src = target
         self.sync.stamp_file = target / ".index" / "viewer_src_sig.json"
+        save_saved_folder(getattr(self, "config_root", None) or PROJECT, target)
         self.index.invalidate()
         self.index.get()
         return self._folder_info()

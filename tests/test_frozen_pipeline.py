@@ -20,4 +20,12 @@ class FrozenPipelineTest(unittest.TestCase):
   installer_text=(ROOT/"installer/ObsidianLocalViewer.iss").read_text("utf8")
   self.assertIn('Source: "..\\dist\\ObsidianViewer.exe"',installer_text)
   self.assertNotIn("build_exe\\dist\\ObsidianViewer.exe",installer_text)
+ def test_last_folder_persists_across_restarts(self):
+  serve=core.load_serve(ROOT)
+  with tempfile.TemporaryDirectory() as tmp:
+   data_root=Path(tmp)/"app_data"; custom=Path(tmp)/"DokumenKerja"; custom.mkdir(parents=True)
+   serve.save_saved_folder(data_root,custom)
+   self.assertEqual(custom.resolve(),serve.load_saved_folder(data_root))
+   custom.rmdir()
+   self.assertIsNone(serve.load_saved_folder(data_root))
 if __name__=="__main__": unittest.main()
