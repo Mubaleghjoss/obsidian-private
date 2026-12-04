@@ -584,7 +584,38 @@ body.resizing .split { pointer-events: auto; }
   .stats { grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); }
 }
 
-/* ------------------------------------------------- jendela sempit / ponsel */
+/* ------------------------------------------------ Folder tersimpan & input */
+.folder-input-row {
+  display: flex; gap: 6px; align-items: center; margin-top: 6px;
+}
+.folder-input-row input { flex: 1; min-width: 0; margin-top: 0 !important; }
+.folder-saved-wrap { margin-top: 12px; }
+.folder-saved-title { font-size: 12px; color: var(--muted, #94a3b8); margin-bottom: 6px; }
+.folder-quick-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.folder-chip {
+  display: inline-flex; align-items: center;
+  border: 1px solid rgba(148,163,184,.28);
+  border-radius: 999px; background: rgba(15,23,42,.55);
+  overflow: hidden;
+}
+.folder-chip.active {
+  border-color: #38bdf8;
+  background: rgba(56,189,248,.14);
+}
+.folder-chip-pick {
+  border: 0; background: transparent; color: inherit;
+  padding: 5px 10px; font-size: 12px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px;
+  max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.folder-chip-pick:hover { background: rgba(255,255,255,.06); }
+.folder-chip-del {
+  border: 0; border-left: 1px solid rgba(148,163,184,.2);
+  background: transparent; color: #94a3b8;
+  padding: 5px 8px; font-size: 11px; cursor: pointer;
+}
+.folder-chip-del:hover { background: rgba(239,68,68,.2); color: #fca5a5; }
+
 @media (max-width: 900px) {
   .only-narrow { display: inline-flex !important; }
 

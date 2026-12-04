@@ -901,38 +901,95 @@ def viewer_config_path(data_root: Path) -> Path:
     return Path(data_root) / "viewer_config.json"
 
 
-def load_saved_folder(data_root: Path) -> Path | None:
+def _load_viewer_config(data_root: Path) -> dict:
     cfg_file = viewer_config_path(data_root)
     if not cfg_file.is_file():
-        return None
+        return {}
     try:
         data = json.loads(cfg_file.read_text("utf-8"))
-        raw = str(data.get("last_folder") or "").strip()
-        if raw:
-            p = Path(raw).resolve()
-            if p.is_dir():
-                return p
+        return data if isinstance(data, dict) else {}
     except Exception:
-        pass
-    return None
+        return {}
 
 
-def save_saved_folder(data_root: Path, folder: Path) -> Path:
+def _save_viewer_config(data_root: Path, existing: dict) -> Path:
     cfg_file = viewer_config_path(data_root)
     cfg_file.parent.mkdir(parents=True, exist_ok=True)
-    existing: dict = {}
-    if cfg_file.is_file():
-        try:
-            existing = json.loads(cfg_file.read_text("utf-8"))
-            if not isinstance(existing, dict):
-                existing = {}
-        except Exception:
-            existing = {}
-    existing["last_folder"] = str(Path(folder).resolve())
     tmp = cfg_file.with_suffix(".tmp")
     tmp.write_text(json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, cfg_file)
     return cfg_file
+
+
+def load_saved_folder(data_root: Path) -> Path | None:
+    data = _load_viewer_config(data_root)
+    raw = str(data.get("last_folder") or "").strip()
+    if raw:
+        try:
+            p = Path(raw).resolve()
+            if p.is_dir():
+                return p
+        except Exception:
+            pass
+    return None
+
+
+def load_saved_folders(data_root: Path) -> list[str]:
+    data = _load_viewer_config(data_root)
+    items = data.get("saved_folders") or []
+    out: list[str] = []
+    seen: set[str] = set()
+    if isinstance(items, list):
+        for item in items:
+            raw = str(item or "").strip()
+            if not raw:
+                continue
+            try:
+                p = Path(raw).resolve()
+                if p.is_dir():
+                    key = str(p).lower()
+                    if key not in seen:
+                        seen.add(key)
+                        out.append(str(p))
+            except Exception:
+                continue
+    return out
+
+
+def add_saved_folder(data_root: Path, folder: Path) -> list[str]:
+    resolved = str(Path(folder).resolve())
+    existing = _load_viewer_config(data_root)
+    current = load_saved_folders(data_root)
+    if resolved.lower() not in {x.lower() for x in current}:
+        current.append(resolved)
+    existing["saved_folders"] = current
+    _save_viewer_config(data_root, existing)
+    return current
+
+
+def remove_saved_folder(data_root: Path, raw_path: str) -> list[str]:
+    target_key = str(raw_path or "").strip().lower()
+    try:
+        if target_key:
+            target_key = str(Path(raw_path).resolve()).lower()
+    except Exception:
+        pass
+    existing = _load_viewer_config(data_root)
+    current = [x for x in load_saved_folders(data_root) if x.lower() != target_key]
+    existing["saved_folders"] = current
+    _save_viewer_config(data_root, existing)
+    return current
+
+
+def save_saved_folder(data_root: Path, folder: Path) -> Path:
+    resolved = str(Path(folder).resolve())
+    existing = _load_viewer_config(data_root)
+    existing["last_folder"] = resolved
+    current = load_saved_folders(data_root)
+    if resolved.lower() not in {x.lower() for x in current}:
+        current.append(resolved)
+    existing["saved_folders"] = current
+    return _save_viewer_config(data_root, existing)
 
 class SourceSync:
     """Pantau folder sumber; bangun ulang vault via tools/kb.py bila ada perubahan.
@@ -1353,6 +1410,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._folder_set(raw)
             if u.path == "/api/folder/rescan":
                 return self._folder_rescan()
+            if u.path == "/api/folder/bookmark":
+                return self._folder_bookmark(raw)
+            if u.path == "/api/folder/browse":
+                return self._folder_browse()
             if u.path == "/api/update/check":
                 return self._update_check(raw)
             if u.path == "/api/update/apply":
@@ -2555,11 +2616,14 @@ class Handler(BaseHTTPRequestHandler):
             elif ext in ("txt",):
                 stats["text"] += 1
                 stats["total"] += 1
+        cfg_root = getattr(self, "config_root", None) or PROJECT
         return {
             "root": str(root),
             "folder_name": root.name,
             "src": str(self.sync.src.resolve()),
-            "stats": stats
+            "stats": stats,
+            "saved_folders": load_saved_folders(cfg_root),
+            "default_vault": str((cfg_root / "Vault").resolve()),
         }
 
     def _folder_set(self, raw: bytes):
@@ -2600,6 +2664,47 @@ class Handler(BaseHTTPRequestHandler):
         info = self._folder_info_data()
         info["scanning"] = True
         return self._json(info)
+
+    def _folder_bookmark(self, raw: bytes):
+        try:
+            body = json.loads(raw.decode("utf-8")) if raw else {}
+        except Exception:
+            return self._json({"error": "JSON tidak valid"}, 400)
+        action = str(body.get("action") or "add").strip().lower()
+        p = str(body.get("path") or "").strip()
+        cfg_root = getattr(self, "config_root", None) or PROJECT
+        if action == "remove":
+            saved = remove_saved_folder(cfg_root, p)
+            return self._json({"ok": True, "saved_folders": saved})
+        if not p:
+            return self._json({"error": "Path folder tidak boleh kosong"}, 400)
+        target = Path(p).resolve()
+        if not target.is_dir():
+            return self._json({"error": f"Folder tidak ditemukan: {p}"}, 404)
+        saved = add_saved_folder(cfg_root, target)
+        return self._json({"ok": True, "saved_folders": saved, "added": str(target)})
+
+    def _folder_browse(self):
+        selected = ""
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+            root_tk = tk.Tk()
+            root_tk.withdraw()
+            try:
+                root_tk.attributes("-topmost", True)
+            except Exception:
+                pass
+            selected = filedialog.askdirectory(
+                title="Pilih Folder Dokumen",
+                initialdir=str(self.index.root.resolve()),
+            ) or ""
+            root_tk.destroy()
+        except Exception as exc:
+            return self._json({"error": f"Gagal membuka dialog folder: {exc}"}, 500)
+        if selected:
+            selected = str(Path(selected).resolve())
+        return self._json({"ok": True, "path": selected})
 
     def _load_updater(self):
         script = PIPELINE_TOOLS / "updater.py"

@@ -270,12 +270,15 @@
     </p>
     <label>
       Lokasi folder aktif:
-      <input id="folderInput" type="text" placeholder="Contoh: E:\obsidian\Vault" autocomplete="off" spellcheck="false">
+      <div class="folder-input-row">
+        <input id="folderInput" type="text" placeholder="Contoh: E:\Dokumen Kerja" autocomplete="off" spellcheck="false">
+        <button type="button" class="mini ghost" id="folderBrowseBtn" title="Pilih folder dari komputer">📂 Pilih...</button>
+        <button type="button" class="mini ghost" id="folderBookmarkBtn" title="Simpan path folder ke daftar cepat">★ Simpan</button>
+      </div>
     </label>
-    <div class="folder-quick-btns" style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
-      <button type="button" class="mini ghost" id="folderPickVault">📁 Default Vault</button>
-      <button type="button" class="mini ghost" id="folderPickAFBS">📁 SMA AFBS</button>
-      <button type="button" class="mini ghost" id="folderPickInbox">📥 Inbox-Sumber</button>
+    <div class="folder-saved-wrap">
+      <div class="folder-saved-title">Folder tersimpan (klik untuk pindah langsung):</div>
+      <div id="folderSavedList" class="folder-quick-btns"></div>
     </div>
     <div class="imp-row" style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
       <button id="folderScanBtn" class="btn" type="button">🔍 Scan Dokumen Sekarang</button>

@@ -23,10 +23,16 @@ class FrozenPipelineTest(unittest.TestCase):
  def test_last_folder_persists_across_restarts(self):
   serve=core.load_serve(ROOT)
   with tempfile.TemporaryDirectory() as tmp:
-   data_root=Path(tmp)/"app_data"; custom=Path(tmp)/"DokumenKerja"; custom.mkdir(parents=True)
+   data_root=Path(tmp)/"app_data"; custom=Path(tmp)/"DokumenKerja"; custom2=Path(tmp)/"ArsipLain"
+   custom.mkdir(parents=True); custom2.mkdir(parents=True)
    serve.save_saved_folder(data_root,custom)
-   self.assertEqual(custom.resolve(),serve.load_saved_folder(data_root))
-   custom.rmdir()
+   serve.save_saved_folder(data_root,custom2)
+   self.assertEqual(custom2.resolve(),serve.load_saved_folder(data_root))
+   saved=serve.load_saved_folders(data_root)
+   self.assertEqual([str(custom.resolve()),str(custom2.resolve())],saved)
+   serve.remove_saved_folder(data_root,str(custom))
+   self.assertEqual([str(custom2.resolve())],serve.load_saved_folders(data_root))
+   custom2.rmdir()
    self.assertIsNone(serve.load_saved_folder(data_root))
  def test_vault_index_sqlite_cache_reuses_unchanged_files(self):
   from unittest.mock import patch

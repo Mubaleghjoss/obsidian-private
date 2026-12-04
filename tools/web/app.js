@@ -1133,9 +1133,71 @@ $("#menuLayout")?.addEventListener("click", () => { closeDropdown(); $("#layoutB
 $("#menuHelp")?.addEventListener("click", () => { closeDropdown(); $("#helpBtn")?.click(); });
 
 /* ----------------------------------------------------------- Folder Dokumen Management */
+let FOLDER_INFO_CACHE = null;
+
+function renderSavedFolders(info) {
+  const list = $("#folderSavedList");
+  if (!list) return;
+  const active = (info && info.root ? info.root : "").toLowerCase();
+  const defVault = info && info.default_vault ? info.default_vault : "";
+  const items = Array.isArray(info && info.saved_folders) ? [...info.saved_folders] : [];
+  if (defVault && !items.some((x) => x.toLowerCase() === defVault.toLowerCase())) {
+    items.unshift(defVault);
+  }
+  list.innerHTML = "";
+  if (!items.length) {
+    list.innerHTML = `<span style="font-size:12px;color:#94a3b8">Belum ada folder tersimpan. Pilih folder lalu klik ★ Simpan.</span>`;
+    return;
+  }
+  items.forEach((fullPath) => {
+    const isDefault = defVault && fullPath.toLowerCase() === defVault.toLowerCase();
+    const isActive = active && fullPath.toLowerCase() === active;
+    const base = isDefault ? "Default Vault" : (fullPath.split(/[\\/]/).filter(Boolean).pop() || fullPath);
+
+    const chip = document.createElement("div");
+    chip.className = "folder-chip" + (isActive ? " active" : "");
+
+    const pick = document.createElement("button");
+    pick.type = "button";
+    pick.className = "folder-chip-pick";
+    pick.title = fullPath;
+    pick.textContent = `📁 ${base}`;
+    pick.addEventListener("click", () => {
+      const inp = $("#folderInput");
+      if (inp) inp.value = fullPath;
+      $("#folderScanBtn")?.click();
+    });
+    chip.appendChild(pick);
+
+    if (!isDefault) {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "folder-chip-del";
+      del.title = `Hapus ${fullPath} dari daftar tersimpan`;
+      del.textContent = "✕";
+      del.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        try {
+          const r = await jpost("/api/folder/bookmark", { action: "remove", path: fullPath });
+          if (FOLDER_INFO_CACHE) {
+            FOLDER_INFO_CACHE.saved_folders = r.saved_folders || [];
+            renderSavedFolders(FOLDER_INFO_CACHE);
+          }
+          flash("Dihapus dari daftar folder tersimpan.", "ok", 2200);
+        } catch (err) {
+          flash(err.message, "err");
+        }
+      });
+      chip.appendChild(del);
+    }
+    list.appendChild(chip);
+  });
+}
+
 async function loadFolderInfo() {
   try {
     const d = await jget("/api/folder");
+    FOLDER_INFO_CACHE = d;
     if (d && d.root) {
       const lbl = $("#folderLabel");
       const name = d.folder_name || d.root.split(/[\\/]/).pop() || "Folder";
@@ -1146,6 +1208,7 @@ async function loadFolderInfo() {
       const rootPath = $("#rootPath");
       if (rootPath) rootPath.textContent = d.root;
     }
+    renderSavedFolders(d);
   } catch (e) {
     console.warn("loadFolderInfo error", e);
   }
@@ -1161,9 +1224,36 @@ function openFolderModal() {
 $("#folderBtn")?.addEventListener("click", openFolderModal);
 $("#folderX")?.addEventListener("click", () => { $("#folderModal").hidden = true; });
 
-$("#folderPickVault")?.addEventListener("click", () => { $("#folderInput").value = "E:/obsidian/Vault"; });
-$("#folderPickAFBS")?.addEventListener("click", () => { $("#folderInput").value = "E:/obsidian/Vault/SMA AFBS"; });
-$("#folderPickInbox")?.addEventListener("click", () => { $("#folderInput").value = "E:/obsidian/Inbox-Sumber"; });
+$("#folderBrowseBtn")?.addEventListener("click", async () => {
+  const btn = $("#folderBrowseBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await jpost("/api/folder/browse", {}, { timeout: 120000 });
+    if (res.path) {
+      const inp = $("#folderInput");
+      if (inp) inp.value = res.path;
+    }
+  } catch (err) {
+    flash(err.message, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+$("#folderBookmarkBtn")?.addEventListener("click", async () => {
+  const p = $("#folderInput")?.value.trim();
+  if (!p) { flash("Masukkan atau pilih path folder terlebih dahulu.", "err"); return; }
+  try {
+    const res = await jpost("/api/folder/bookmark", { action: "add", path: p });
+    if (res.error) { flash(res.error, "err"); return; }
+    if (!FOLDER_INFO_CACHE) FOLDER_INFO_CACHE = {};
+    FOLDER_INFO_CACHE.saved_folders = res.saved_folders || [];
+    renderSavedFolders(FOLDER_INFO_CACHE);
+    flash("Folder disimpan ke daftar cepat.", "ok", 2500);
+  } catch (err) {
+    flash(err.message, "err");
+  }
+});
 
 $("#folderScanBtn")?.addEventListener("click", async () => {
   const btn = $("#folderScanBtn");
