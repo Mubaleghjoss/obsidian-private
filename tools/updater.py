@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 DEFAULT_REPO = "Mubaleghjoss/obsidian-private"
 DEFAULT_ASSET = "ObsidianViewer.exe"
 CONFIG_NAME = "updater_config.json"

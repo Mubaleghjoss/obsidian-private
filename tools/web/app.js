@@ -21,7 +21,7 @@ const enc = (s) => String(s).replace(/[&<>"]/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const norm = (s) => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
 
-const FETCH_TIMEOUT = 12000;
+const FETCH_TIMEOUT = 30000;
 async function apiFetch(u, options = {}) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), options.timeout || FETCH_TIMEOUT);
@@ -40,14 +40,16 @@ async function apiFetch(u, options = {}) {
   } finally { clearTimeout(timer); }
 }
 window.apiFetch = apiFetch;
-const jget = (u) => apiFetch(u);
-const jpost = (u, body) => apiFetch(u, {
+const jget = (u, opts = {}) => apiFetch(u, opts);
+const jpost = (u, body, opts = {}) => apiFetch(u, {
   method: "POST", headers: { "Content-Type": "application/json" },
-  body: JSON.stringify(body || {})
+  body: JSON.stringify(body || {}),
+  ...opts
 });
-const jput = (u, body) => apiFetch(u, {
+const jput = (u, body, opts = {}) => apiFetch(u, {
   method: "PUT", headers: { "Content-Type": "application/json" },
-  body: JSON.stringify(body || {})
+  body: JSON.stringify(body || {}),
+  ...opts
 });
 
 function connectionError(where, e) {
@@ -72,7 +74,7 @@ async function boot() {
   try {
     applyTheme(localStorage.getItem("kbTheme") || "dark");
     const [stats, tree] = await Promise.all([
-      jget("/api/stats"), jget("/api/tree")
+      jget("/api/stats", { timeout: 120000 }), jget("/api/tree", { timeout: 120000 })
     ]);
     STATS = stats;
     $("#rootPath").textContent = stats.root;
@@ -1131,12 +1133,14 @@ $("#folderPickAFBS")?.addEventListener("click", () => { $("#folderInput").value 
 $("#folderPickInbox")?.addEventListener("click", () => { $("#folderInput").value = "E:/obsidian/Inbox-Sumber"; });
 
 $("#folderScanBtn")?.addEventListener("click", async () => {
+  const btn = $("#folderScanBtn");
   const p = $("#folderInput").value.trim();
   if (!p) { flash("Path folder tidak boleh kosong.", "err"); return; }
   const st = $("#folderScanStatus");
-  st.innerHTML = "<span>Memindai dokumen PDF, Word, Excel, PPT...</span>";
+  if (btn) btn.disabled = true;
+  st.innerHTML = "<span>Memindai dokumen PDF, Word, Excel, PPT... (scan pertama folder besar butuh 15–60 detik)</span>";
   try {
-    const res = await jpost("/api/folder", { path: p });
+    const res = await jpost("/api/folder", { path: p }, { timeout: 300000 });
     if (res.error) {
       st.innerHTML = `<span class="scan-err">❌ Gagal: ${enc(res.error)}</span>`;
       flash(res.error, "err");
@@ -1154,6 +1158,8 @@ $("#folderScanBtn")?.addEventListener("click", async () => {
   } catch (err) {
     st.innerHTML = `<span class="scan-err">❌ Terjadi kesalahan: ${enc(err.message)}</span>`;
     flash(err.message, "err");
+  } finally {
+    if (btn) btn.disabled = false;
   }
 });
 
