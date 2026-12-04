@@ -1138,21 +1138,44 @@ $("#folderScanBtn")?.addEventListener("click", async () => {
   if (!p) { flash("Path folder tidak boleh kosong.", "err"); return; }
   const st = $("#folderScanStatus");
   if (btn) btn.disabled = true;
-  st.innerHTML = "<span>Memindai dokumen PDF, Word, Excel, PPT... (scan pertama folder besar butuh 15–60 detik)</span>";
+  st.innerHTML = "<span>Memulai pemindaian folder…</span>";
   try {
-    const res = await jpost("/api/folder", { path: p }, { timeout: 300000 });
+    const res = await jpost("/api/folder", { path: p }, { timeout: 60000 });
     if (res.error) {
       st.innerHTML = `<span class="scan-err">❌ Gagal: ${enc(res.error)}</span>`;
       flash(res.error, "err");
       return;
     }
-    const s = res.stats || {};
+
+    let finalInfo = res;
+    if (res.scanning) {
+      while (true) {
+        await new Promise((r) => setTimeout(r, 900));
+        const stInfo = await jget("/api/folder/status", { timeout: 30000 });
+        if (stInfo.scan_error) {
+          throw new Error(stInfo.scan_error);
+        }
+        if (stInfo.scanning) {
+          const done = stInfo.scan_done || 0;
+          const tot = stInfo.scan_total || 0;
+          const pct = tot > 0 ? Math.min(99, Math.round((done * 100) / tot)) : 0;
+          st.innerHTML = tot > 0
+            ? `<span>Memindai dokumen PDF, Word, Excel, PPT… <b>${done} / ${tot}</b> berkas (${pct}%)</span>`
+            : "<span>Menyiapkan daftar berkas…</span>";
+          continue;
+        }
+        finalInfo = stInfo;
+        break;
+      }
+    }
+
+    const s = finalInfo.stats || {};
     st.innerHTML = `<div class="scan-success">
       ✅ <b>Berhasil memindai ${s.total} berkas!</b><br>
       📄 ${s.pdf} PDF · 📝 ${s.word} Word · 📊 ${s.excel} Excel · 📽 ${s.ppt} PowerPoint · 🗒 ${s.md} Catatan.<br>
       Semua isi materi sekarang siap dicari.
     </div>`;
-    flash(`Folder diperbarui: ${res.folder_name} (${s.total} berkas)`, "ok");
+    flash(`Folder diperbarui: ${finalInfo.folder_name} (${s.total} berkas)`, "ok");
     loadFolderInfo();
     await reloadData();
   } catch (err) {

@@ -131,7 +131,6 @@ class ServerRunner:
             active_vault = saved_folder if saved_folder is not None else vault
             active_src = saved_folder if saved_folder is not None else source_dir(root)
             idx = serve.VaultIndex(active_vault)
-            idx.get()
             serve.Handler.index = idx
             serve.Handler.sync = serve.SourceSync(
                 root, active_src, idx, enabled=True)
@@ -139,6 +138,7 @@ class ServerRunner:
                 serve.Handler.sync.stamp_file = saved_folder / ".index" / "viewer_src_sig.json"
             serve.Handler.config_root = root
             serve.Handler.allow_reveal = True
+            idx.start_background_scan()
             # Jangan pernah mengizinkan konfigurasi widget mengikat ke jaringan.
             if self.host != HOST:
                 self.error = "Host viewer wajib 127.0.0.1"

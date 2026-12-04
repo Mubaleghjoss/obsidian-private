@@ -130,10 +130,13 @@ def read_viewable(path: Path) -> str:
             import fitz
             doc = fitz.open(path)
             lines = []
-            for pno in range(len(doc)):
+            max_pages = min(len(doc), 150)
+            for pno in range(max_pages):
                 txt = doc[pno].get_text("text").strip()
                 if txt:
                     lines.append(f"### Halaman {pno + 1}\n\n{txt}")
+            if len(doc) > max_pages:
+                lines.append(f"*(… {len(doc) - max_pages} halaman berikutnya dipersingkat untuk indeks pencarian)*")
             doc.close()
             return "\n\n".join(lines) if lines else "[PDF kosong atau hanya berisi gambar scan]"
         except Exception as exc:
@@ -440,6 +443,11 @@ class VaultIndex:
         self.lock = threading.Lock()
         self.stamp: tuple | None = None
         self.data: dict = {}
+        self.scanning: bool = False
+        self.scan_done: int = 0
+        self.scan_total: int = 0
+        self.scan_error: str = ""
+        self._bg_thread: threading.Thread | None = None
 
     def _signature(self) -> tuple:
         files = sorted(p for p in self.root.rglob("*")
@@ -459,27 +467,110 @@ class VaultIndex:
         with self.lock:
             self.stamp = None
 
+    def start_background_scan(self) -> None:
+        if self._bg_thread and self._bg_thread.is_alive():
+            return
+        self.scanning = True
+        self.scan_done = 0
+        self.scan_error = ""
+
+        def _worker():
+            try:
+                self.get()
+            except Exception as exc:
+                self.scan_error = f"{type(exc).__name__}: {exc}"
+            finally:
+                self.scanning = False
+
+        t = threading.Thread(target=_worker, daemon=True)
+        self._bg_thread = t
+        t.start()
+
+    def scan_status(self) -> dict:
+        return {
+            "scanning": self.scanning,
+            "scan_done": self.scan_done,
+            "scan_total": self.scan_total,
+            "scan_error": self.scan_error,
+            "ready": self.stamp is not None and not self.scanning,
+        }
+
+    def _open_cache(self):
+        import sqlite3
+        cache_dir = self.root / ".index"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(cache_dir / "viewer_text_cache.sqlite"), timeout=30)
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS doc_cache ("
+            "rel TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER, text TEXT)"
+        )
+        return conn
+
     def _build(self) -> dict:
         notes: dict[str, dict] = {}
         by_title: dict[str, str] = {}
-        for path in sorted(p for p in self.root.rglob("*")
-                           if p.is_file() and p.suffix.lower() in VIEWABLE_EXTS):
+        files = sorted(p for p in self.root.rglob("*")
+                       if p.is_file() and p.suffix.lower() in VIEWABLE_EXTS)
+        self.scan_total = len(files)
+        self.scan_done = 0
+
+        conn = None
+        cached_meta: dict[str, tuple[int, int]] = {}
+        try:
+            conn = self._open_cache()
+            for row in conn.execute("SELECT rel, mtime_ns, size FROM doc_cache"):
+                cached_meta[row[0]] = (int(row[1]), int(row[2]))
+        except Exception:
+            conn = None
+
+        seen_rels: set[str] = set()
+        pending_writes = 0
+
+        for path in files:
             rel = path.relative_to(self.root).as_posix()
-            try:
-                text = read_viewable(path)
-            except Exception as e:                       # berkas rusak: dilewati, dicatat
-                notes[rel] = {"rel": rel, "title": path.stem, "folder": "?",
-                              "error": f"{type(e).__name__}: {e}", "links": [],
-                              "tags": [], "status": "", "type": "", "size": 0,
-                              "words": 0, "text": "", "origins": [], "outline": []}
-                continue
+            seen_rels.add(rel)
+            st = path.stat()
+            meta = (st.st_mtime_ns, st.st_size)
+            text: str | None = None
+
+            if conn is not None and cached_meta.get(rel) == meta:
+                try:
+                    row = conn.execute("SELECT text FROM doc_cache WHERE rel=?", (rel,)).fetchone()
+                    if row is not None:
+                        text = row[0]
+                except Exception:
+                    text = None
+
+            if text is None:
+                try:
+                    text = read_viewable(path)
+                except Exception as e:                       # berkas rusak: dilewati, dicatat
+                    notes[rel] = {"rel": rel, "title": path.stem, "folder": "?",
+                                  "error": f"{type(e).__name__}: {e}", "links": [],
+                                  "tags": [], "status": "", "type": "", "size": 0,
+                                  "words": 0, "text": "", "origins": [], "outline": []}
+                    self.scan_done += 1
+                    continue
+                if conn is not None:
+                    try:
+                        conn.execute(
+                            "INSERT OR REPLACE INTO doc_cache (rel, mtime_ns, size, text) VALUES (?, ?, ?, ?)",
+                            (rel, st.st_mtime_ns, st.st_size, text),
+                        )
+                        pending_writes += 1
+                        if pending_writes >= 25:
+                            conn.commit()
+                            pending_writes = 0
+                    except Exception:
+                        pass
+
+            self.scan_done += 1
             fm, body = split_frontmatter(text)
             folder = path.parent.relative_to(self.root).as_posix() or "."
             targets = [m.group(1).strip() for m in WIKILINK.finditer(body)]
             aliases = fm.get("aliases") or []
             if isinstance(aliases, str):
                 aliases = [aliases]
-            st = path.stat()
             abs_path_str = str(path.resolve())
             fmt_ext, cat_label, badge_class = file_format_meta(path)
             origins = parse_origins(body)
@@ -521,8 +612,18 @@ class VaultIndex:
             }
             notes[rel] = rec
             by_title.setdefault(path.stem, rel)
-            for a in aliases:
-                by_title.setdefault(str(a), rel)
+            for al in aliases:
+                by_title.setdefault(str(al), rel)
+
+        if conn is not None:
+            try:
+                stale = [k for k in cached_meta if k not in seen_rels]
+                for k in stale:
+                    conn.execute("DELETE FROM doc_cache WHERE rel=?", (k,))
+                conn.commit()
+                conn.close()
+            except Exception:
+                pass
 
         # graph: node = catatan, edge = wikilink yang resolve ke catatan lain
         edges, missing = [], []
@@ -1164,6 +1265,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._canvas_read(q.get("file", [""])[0])
             if u.path == "/api/folder":
                 return self._folder_info()
+            if u.path == "/api/folder/status":
+                return self._folder_status()
             if u.path == "/api/update/status":
                 return self._update_status()
             return self._json({"error": "not found"}, 404)
@@ -2402,6 +2505,9 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(target.read_bytes(), ctype)
 
     def _folder_info(self):
+        return self._json(self._folder_info_data())
+
+    def _folder_info_data(self):
         root = self.index.root.resolve()
         stats = {
             "total": 0, "pdf": 0, "word": 0, "excel": 0,
@@ -2429,12 +2535,12 @@ class Handler(BaseHTTPRequestHandler):
             elif ext in ("txt",):
                 stats["text"] += 1
                 stats["total"] += 1
-        return self._json({
+        return {
             "root": str(root),
             "folder_name": root.name,
             "src": str(self.sync.src.resolve()),
             "stats": stats
-        })
+        }
 
     def _folder_set(self, raw: bytes):
         try:
@@ -2452,13 +2558,28 @@ class Handler(BaseHTTPRequestHandler):
         self.sync.stamp_file = target / ".index" / "viewer_src_sig.json"
         save_saved_folder(getattr(self, "config_root", None) or PROJECT, target)
         self.index.invalidate()
-        self.index.get()
-        return self._folder_info()
+        self.index.start_background_scan()
+        info = self._folder_info_data()
+        info["scanning"] = True
+        return self._json(info)
+
+    def _folder_status(self):
+        st = self.index.scan_status()
+        if not st["scanning"]:
+            info = self._folder_info_data()
+            st.update(info)
+        else:
+            root = self.index.root.resolve()
+            st["root"] = str(root)
+            st["folder_name"] = root.name
+        return self._json(st)
 
     def _folder_rescan(self):
         self.index.invalidate()
-        self.index.get()
-        return self._folder_info()
+        self.index.start_background_scan()
+        info = self._folder_info_data()
+        info["scanning"] = True
+        return self._json(info)
 
     def _load_updater(self):
         script = PIPELINE_TOOLS / "updater.py"

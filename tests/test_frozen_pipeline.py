@@ -28,4 +28,16 @@ class FrozenPipelineTest(unittest.TestCase):
    self.assertEqual(custom.resolve(),serve.load_saved_folder(data_root))
    custom.rmdir()
    self.assertIsNone(serve.load_saved_folder(data_root))
+ def test_vault_index_sqlite_cache_reuses_unchanged_files(self):
+  from unittest.mock import patch
+  serve=core.load_serve(ROOT)
+  with tempfile.TemporaryDirectory() as tmp:
+   v=Path(tmp)/"vault"; v.mkdir(); (v/"sample.txt").write_text("isi materi uji","utf8")
+   idx1=serve.VaultIndex(v); d1=idx1.get()
+   self.assertIn("sample.txt",d1["notes"])
+   self.assertTrue((v/".index"/"viewer_text_cache.sqlite").is_file())
+   idx2=serve.VaultIndex(v)
+   with patch.object(serve,"read_viewable",side_effect=AssertionError("should use cache")):
+    d2=idx2.get()
+   self.assertEqual("isi materi uji",d2["notes"]["sample.txt"]["text"])
 if __name__=="__main__": unittest.main()
