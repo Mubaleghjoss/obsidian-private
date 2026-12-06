@@ -102,11 +102,15 @@ async function watchInitialFolderScan() {
   try {
     while (true) {
       const stInfo = await jget("/api/folder/status", { timeout: 30000 });
+      if ($("#folderScanBtn")?.disabled) break; // Pemindaian manual punya polling sendiri.
       if (stInfo.scan_error) {
         flash(`Gagal memindai folder: ${stInfo.scan_error}`, "err", 6000);
         break;
       }
       if (stInfo.scanning) {
+        if (stInfo.catalog_ready && stInfo.catalog_revision !== STATS?.catalog_revision) {
+          await reloadData({ refreshReader: false });
+        }
         const done = stInfo.scan_done || 0;
         const tot = stInfo.scan_total || 0;
         const pct = tot > 0 ? Math.min(99, Math.round((done * 100) / tot)) : 0;
@@ -125,15 +129,17 @@ async function watchInitialFolderScan() {
   }
 }
 
-async function reloadData() {
+async function reloadData({ refreshReader = true } = {}) {
   const [stats, tree] = await Promise.all([
     jget("/api/stats"), jget("/api/tree")
   ]);
+  if (tree.root && stats.root !== tree.root) return;
+  if (STATS && STATS.root !== stats.root) closeReader();
   STATS = stats;
   renderStats(stats.stats);
   renderTree(tree);
   loadFolderInfo();
-  if (CURRENT) openNote(CURRENT);
+  if (CURRENT && refreshReader) openNote(CURRENT);
   const q = $("#q").value.trim();
   if (q) runSearch(q);
 }
@@ -209,9 +215,10 @@ $("#q").addEventListener("input", (e) => {
 async function runSearch(q) {
   try {
     const d = await jget("/api/search?q=" + encodeURIComponent(q) + "&limit=80");
+    if (q !== $("#q").value.trim()) return;
     SEARCH_TERMS = d.terms || [];
     LAST_HITS = d.hits || [];
-    $("#qCount").textContent = d.total ? `${d.total} hasil` : "tak ada";
+    $("#qCount").textContent = d.scanning ? `${d.total || 0} hasil sementara` : (d.total ? `${d.total} hasil` : "tak ada");
     $("#hitN").textContent = String(d.total || 0);
     renderHits(d);
     showTab("hits");
@@ -225,8 +232,9 @@ function renderHits(d) {
   if (!d.hits.length) {
     const fl = Object.keys(d.filters || {}).length
       ? ` (penyaring: ${enc(JSON.stringify(d.filters))})` : "";
-    $("#hits").innerHTML = `<p class="empty">Tidak ada dokumen yang memuat
-      <b>${enc(d.query)}</b>${fl}.</p>`;
+    $("#hits").innerHTML = d.scanning
+      ? `<p class="empty">Belum ada kecocokan. Pencarian isi akan diperbarui setelah indeks siap.</p>`
+      : `<p class="empty">Tidak ada dokumen yang memuat <b>${enc(d.query)}</b>${fl}.</p>`;
     return;
   }
   $("#hits").innerHTML = d.hits.map((h, i) => {
@@ -1270,6 +1278,7 @@ $("#folderScanBtn")?.addEventListener("click", async () => {
       return;
     }
 
+    if (STATS && STATS.root !== res.root) await reloadData({ refreshReader: false });
     let finalInfo = res;
     if (res.scanning) {
       while (true) {
@@ -1278,7 +1287,11 @@ $("#folderScanBtn")?.addEventListener("click", async () => {
         if (stInfo.scan_error) {
           throw new Error(stInfo.scan_error);
         }
+        if (stInfo.root !== res.root) return;
         if (stInfo.scanning) {
+          if (stInfo.catalog_ready && (stInfo.root !== STATS?.root || stInfo.catalog_revision !== STATS?.catalog_revision)) {
+            await reloadData({ refreshReader: false });
+          }
           const done = stInfo.scan_done || 0;
           const tot = stInfo.scan_total || 0;
           const pct = tot > 0 ? Math.min(99, Math.round((done * 100) / tot)) : 0;

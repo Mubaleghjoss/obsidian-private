@@ -444,6 +444,8 @@ class VaultIndex:
         self._build_lock = threading.Lock()
         self.stamp: tuple | None = None
         self.data: dict = {}
+        self.catalog: dict = {}
+        self._catalog_revision = 0
         self.scanning: bool = False
         self.scan_done: int = 0
         self.scan_total: int = 0
@@ -451,88 +453,187 @@ class VaultIndex:
         self._cancel_gen: int = 0
         self._bg_thread: threading.Thread | None = None
 
-    def _signature(self) -> tuple:
-        files = sorted(p for p in self.root.rglob("*")
-                       if p.is_file() and p.suffix.lower() in VIEWABLE_EXTS)
-        return (len(files), tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size)
-                                  for p in files))
+    def _signature(self, root: Path, gen: int) -> dict:
+        files = {}
+        dirs = [root]
+        while dirs and gen == self._cancel_gen:
+            try:
+                with os.scandir(dirs.pop()) as entries:
+                    for entry in entries:
+                        if gen != self._cancel_gen:
+                            return {}
+                        if entry.name == ".index" or entry.name.startswith("~$"):
+                            continue
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                # Python 3.11 has no DirEntry.is_junction().
+                                attrs = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+                                if not attrs & 0x400:  # FILE_ATTRIBUTE_REPARSE_POINT
+                                    dirs.append(Path(entry.path))
+                            elif Path(entry.name).suffix.lower() in VIEWABLE_EXTS and entry.is_file(follow_symlinks=False):
+                                path = Path(entry.path)
+                                files[path.relative_to(root).as_posix()] = (path, entry.stat(follow_symlinks=False))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        return dict(sorted(files.items()))
+
+    def _cache_dir(self, root: Path) -> Path:
+        return root / ".index"
+
+    def _load_catalog(self, root: Path) -> dict | None:
+        try:
+            data = json.loads((self._cache_dir(root) / "viewer_catalog_v1.json").read_text(encoding="utf-8"))
+            if data["root"] == str(root) and isinstance(data["folders"], dict) and isinstance(data["notes"], dict):
+                return data
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        return None
+
+    def _publish_catalog(self, root: Path, files: dict, gen: int) -> None:
+        catalog = self._empty(root)
+        folders, notes = catalog["folders"], catalog["notes"]
+        for rel, (path, st) in files.items():
+            folder = path.parent.relative_to(root).as_posix()
+            fmt, label, badge = file_format_meta(path)
+            folders.setdefault(folder, []).append({"rel": rel, "title": path.stem, "size": st.st_size})
+            notes[rel] = {"title": path.stem, "folder": folder, "type": "", "status": "", "tags": [],
+                          "links": [], "words": 0, "source_file": path.name, "source_path": str(path),
+                          "abs_path": str(path), "format": fmt, "format_label": label, "badge_class": badge}
+        catalog["stats"].update(berkas_md=len(files), folder=len(folders))
+        with self.lock:
+            if gen != self._cancel_gen:
+                return
+            self._catalog_revision += 1
+            catalog["catalog_revision"] = self._catalog_revision
+            self.catalog = catalog
+            self.data = {}
+            self.stamp = None
+            self.scan_total = len(files)
+            self.scan_done = 0
+        try:
+            import tempfile
+            cache = self._cache_dir(root)
+            cache.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=cache, delete=False) as out:
+                tmp = Path(out.name)
+                json.dump(catalog, out, ensure_ascii=False, separators=(",", ":"))
+            try:
+                if gen == self._cancel_gen:
+                    os.replace(tmp, cache / "viewer_catalog_v1.json")
+            finally:
+                tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def _refresh(self, root: Path, gen: int) -> None:
+        files = self._signature(root, gen)
+        if gen != self._cancel_gen:
+            return
+        sig = tuple((rel, st.st_mtime_ns, st.st_size) for rel, (_, st) in files.items())
+        if sig == self.stamp and self.data:
+            with self.lock:
+                if gen == self._cancel_gen:
+                    self.scan_total = len(files)
+            return
+        self._publish_catalog(root, files, gen)
+        built = self._build(root, files, gen)
+        with self.lock:
+            if built is not None and gen == self._cancel_gen:
+                built["catalog_revision"] = self._catalog_revision
+                self.data = built
+                self.stamp = sig
 
     def get(self) -> dict:
         with self._build_lock:
-            gen = self._cancel_gen
-            sig = self._signature()
-            if sig != self.stamp or not self.data:
-                built = self._build(gen)
-                if built is not None and gen == self._cancel_gen:
-                    with self.lock:
-                        self.data = built
-                        self.stamp = sig
-            return self.data
+            with self.lock:
+                root, gen = self.root, self._cancel_gen
+            self._refresh(root, gen)
+            with self.lock:
+                if root != self.root:
+                    return self._empty(self.root)
+                return self.data or self.catalog or self._empty(root)
 
     def invalidate(self) -> None:
-        self._cancel_gen += 1
-        self.stamp = None
+        with self.lock:
+            self._cancel_gen += 1
+            self.stamp = None
+            self.scanning = False
 
-    def start_background_scan(self) -> None:
-        self._cancel_gen += 1
-        gen = self._cancel_gen
-        self.scanning = True
-        self.scan_done = 0
-        self.scan_total = 0
-        self.scan_error = ""
+    def start_background_scan(self, target: Path | None = None) -> None:
+        with self.lock:
+            if target is not None and target != self.root:
+                self.root = target
+                self.catalog = {}
+                self.data = {}
+                self.stamp = None
+            self._cancel_gen += 1
+            gen, root = self._cancel_gen, self.root
+            self.scanning = True
+            self.scan_done = 0
+            self.scan_total = 0
+            self.scan_error = ""
 
         def _worker():
             try:
-                with self._build_lock:
+                cached = self._load_catalog(root)
+                with self.lock:
                     if gen != self._cancel_gen:
                         return
-                    sig = self._signature()
-                    if sig != self.stamp or not self.data:
-                        built = self._build(gen)
-                        if built is not None and gen == self._cancel_gen:
-                            with self.lock:
-                                self.data = built
-                                self.stamp = sig
+                    if not self.catalog and cached is not None:
+                        self._catalog_revision += 1
+                        cached["catalog_revision"] = self._catalog_revision
+                        self.catalog = cached
+                with self._build_lock:
+                    if gen == self._cancel_gen:
+                        self._refresh(root, gen)
             except Exception as exc:
-                if gen == self._cancel_gen:
-                    self.scan_error = f"{type(exc).__name__}: {exc}"
+                with self.lock:
+                    if gen == self._cancel_gen:
+                        self.scan_error = f"{type(exc).__name__}: {exc}"
             finally:
-                if gen == self._cancel_gen:
-                    self.scanning = False
+                with self.lock:
+                    if gen == self._cancel_gen:
+                        self.scanning = False
+                        self.scan_done = self.scan_total if self.stamp is not None else self.scan_done
 
         t = threading.Thread(target=_worker, daemon=True)
         self._bg_thread = t
         t.start()
 
     def scan_status(self) -> dict:
+        with self.lock:
+            return {
+                "root": str(self.root),
+                "scanning": self.scanning,
+                "scan_done": self.scan_done,
+                "scan_total": self.scan_total,
+                "scan_error": self.scan_error,
+                "catalog_ready": bool(self.catalog or self.data),
+                "catalog_revision": self._catalog_revision,
+                "ready": self.stamp is not None and not self.scanning,
+            }
+
+    @staticmethod
+    def _empty(root: Path) -> dict:
         return {
-            "scanning": self.scanning,
-            "scan_done": self.scan_done,
-            "scan_total": self.scan_total,
-            "scan_error": self.scan_error,
-            "ready": self.stamp is not None and not self.scanning,
+            "root": str(root), "generated_at": "",
+            "stats": {"berkas_md": 0, "kata": 0, "folder": 0},
+            "folders": {}, "notes": {}, "by_title": {}, "tags": {},
+            "graph": {"nodes": [], "edges": [], "missing": []},
         }
 
-    def peek(self) -> tuple[dict, bool]:
-        if self.scanning:
-            if self.data:
-                return self.data, True
-            empty = {
-                "root": str(self.root),
-                "generated_at": "",
-                "stats": {"notes": 0, "links": 0, "unresolved": 0, "tags": 0, "words": 0, "folders": 0},
-                "folders": {},
-                "notes": {},
-                "by_title": {},
-                "tags": [],
-                "graph": {"nodes": [], "edges": []},
-            }
-            return empty, True
+    def peek(self, *, refresh: bool = True) -> tuple[dict, bool]:
+        with self.lock:
+            data = self.data or self.catalog or self._empty(self.root)
+            if self.scanning or self.stamp is not None or self.scan_error or not refresh:
+                return data, self.scanning
         return self.get(), False
 
-    def _open_cache(self):
+    def _open_cache(self, root: Path):
         import sqlite3
-        cache_dir = self.root / ".index"
+        cache_dir = self._cache_dir(root)
         cache_dir.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(cache_dir / "viewer_text_cache.sqlite"), timeout=30)
         conn.execute(
@@ -541,28 +642,25 @@ class VaultIndex:
         )
         return conn
 
-    def _build(self, gen: int | None = None) -> dict | None:
+    def _build(self, root: Path, files: dict, gen: int) -> dict | None:
         notes: dict[str, dict] = {}
         by_title: dict[str, str] = {}
-        files = sorted(p for p in self.root.rglob("*")
-                       if p.is_file() and p.suffix.lower() in VIEWABLE_EXTS)
-        self.scan_total = len(files)
-        self.scan_done = 0
 
         conn = None
         cached_meta: dict[str, tuple[int, int]] = {}
         try:
-            conn = self._open_cache()
+            conn = self._open_cache(root)
             for row in conn.execute("SELECT rel, mtime_ns, size FROM doc_cache"):
                 cached_meta[row[0]] = (int(row[1]), int(row[2]))
         except Exception:
             conn = None
 
-        seen_rels: set[str] = set()
         pending_writes = 0
+        keys = list(files)
+        cached_text = {}
 
-        for path in files:
-            if gen is not None and gen != self._cancel_gen:
+        for i, (rel, (path, st)) in enumerate(files.items(), 1):
+            if gen != self._cancel_gen:
                 if conn is not None:
                     try:
                         conn.commit()
@@ -570,19 +668,17 @@ class VaultIndex:
                     except Exception:
                         pass
                 return None
-            rel = path.relative_to(self.root).as_posix()
-            seen_rels.add(rel)
-            st = path.stat()
-            meta = (st.st_mtime_ns, st.st_size)
-            text: str | None = None
-
-            if conn is not None and cached_meta.get(rel) == meta:
-                try:
-                    row = conn.execute("SELECT text FROM doc_cache WHERE rel=?", (rel,)).fetchone()
-                    if row is not None:
-                        text = row[0]
-                except Exception:
-                    text = None
+            if conn is not None and (i - 1) % 128 == 0:
+                cached_text = {}
+                batch = [key for key in keys[i - 1:i + 127]
+                         if cached_meta.get(key) == (files[key][1].st_mtime_ns, files[key][1].st_size)]
+                if batch:
+                    slots = ",".join("?" for _ in batch)
+                    try:
+                        cached_text = dict(conn.execute(f"SELECT rel, text FROM doc_cache WHERE rel IN ({slots})", batch))
+                    except Exception:
+                        pass
+            text = cached_text.pop(rel, None)
 
             if text is None:
                 try:
@@ -592,7 +688,9 @@ class VaultIndex:
                                   "error": f"{type(e).__name__}: {e}", "links": [],
                                   "tags": [], "status": "", "type": "", "size": 0,
                                   "words": 0, "text": "", "origins": [], "outline": []}
-                    self.scan_done += 1
+                    with self.lock:
+                        if gen == self._cancel_gen:
+                            self.scan_done = i
                     continue
                 if conn is not None:
                     try:
@@ -607,14 +705,16 @@ class VaultIndex:
                     except Exception:
                         pass
 
-            self.scan_done += 1
+            with self.lock:
+                if gen == self._cancel_gen:
+                    self.scan_done = i
             fm, body = split_frontmatter(text)
-            folder = path.parent.relative_to(self.root).as_posix() or "."
+            folder = path.parent.relative_to(root).as_posix()
             targets = [m.group(1).strip() for m in WIKILINK.finditer(body)]
             aliases = fm.get("aliases") or []
             if isinstance(aliases, str):
                 aliases = [aliases]
-            abs_path_str = str(path.resolve())
+            abs_path_str = str(path)
             fmt_ext, cat_label, badge_class = file_format_meta(path)
             origins = parse_origins(body)
             locations = list(origins) if origins else [{
@@ -660,9 +760,7 @@ class VaultIndex:
 
         if conn is not None:
             try:
-                stale = [k for k in cached_meta if k not in seen_rels]
-                for k in stale:
-                    conn.execute("DELETE FROM doc_cache WHERE rel=?", (k,))
+                conn.executemany("DELETE FROM doc_cache WHERE rel=?", ((k,) for k in cached_meta if k not in files))
                 conn.commit()
                 conn.close()
             except Exception:
@@ -733,7 +831,7 @@ class VaultIndex:
                 tags[str(t)] = tags.get(str(t), 0) + 1
 
         return {
-            "root": str(self.root),
+            "root": str(root),
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "notes": notes,
             "by_title": by_title,
@@ -757,7 +855,7 @@ class VaultIndex:
     def search(self, q: str, limit: int = 60) -> dict:
         """Cari di isi catatan. Mendukung "frasa persis" dan filter
         folder: / type: / tag: / status: / sumber:."""
-        d = self.get()
+        d, scanning = self.peek()
         raw = q.strip()
         if not raw:
             return {"query": raw, "hits": [], "total": 0, "terms": [], "filters": {}}
@@ -840,7 +938,7 @@ class VaultIndex:
                 "abs_path": rec.get("abs_path", "")
             })
         return {"query": raw, "terms": terms, "filters": filters,
-                "total": len(hits), "hits": out}
+                "total": len(hits), "hits": out, "scanning": scanning}
 
     @staticmethod
     def _find_section(body: str, term: str) -> str:
@@ -1130,12 +1228,18 @@ class SourceSync:
             return 1, output.getvalue().splitlines() + [f"Pipeline gagal: {type(exc).__name__}: {exc}"]
 
     def state(self) -> dict:
-        d = self.diff()
+        direct = self.src == self.index.root
+        if direct:
+            snapshot, _ = self.index.peek(refresh=False)
+            d = {"baru": [], "hilang": [], "berubah": [], "perlu_bangun": False,
+                 "total_sumber": snapshot["stats"]["berkas_md"]}
+        else:
+            d = self.diff()
         with self.lock:
             running, ok = self.running, self.last_ok
             log, fin = list(self.last_log[-12:]), self.finished_at
             dur = (time.time() if running else fin) - self.started_at
-        return {"aktif": self.enabled, "berjalan": running,
+        return {"aktif": self.enabled and not direct, "berjalan": running,
                 "durasi": round(max(0.0, dur), 1) if self.started_at else 0.0,
                 "terakhir_ok": ok, "selesai_pada": fin, "log": log,
                 "src": str(self.src), "src_ada": self.src.is_dir(), **d}
@@ -1172,7 +1276,7 @@ class SourceSync:
                     cmd.append("--force")
                 proc = subprocess.run(cmd, cwd=str(self.project), capture_output=True,
                                       text=True, encoding="utf-8", errors="replace",
-                                      timeout=3600)
+                                      timeout=3600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 lines = [l for l in (proc.stdout or "").splitlines() if l.strip()]
                 if proc.returncode != 0:
                     lines += ["--- stderr ---"] + (proc.stderr or "").splitlines()[-6:]
@@ -1180,6 +1284,7 @@ class SourceSync:
             if ok:
                 self.save_signature(sig)
                 self.index.invalidate()
+                self.index.start_background_scan()
         except Exception as e:
             lines.append(f"GAGAL menjalankan kb.py: {type(e).__name__}: {e}")
         with self.lock:
@@ -1326,14 +1431,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"stats": d["stats"], "root": d["root"],
                                    "tags": d["tags"],
                                    "generated_at": d["generated_at"],
-                                   "sumber": self.sync.state()["total_sumber"],
+                                   "sumber": d["stats"]["berkas_md"],
                                    "src": str(self.sync.src),
                                    "scanning": scanning,
+                                   "catalog_revision": d.get("catalog_revision", 0),
                                    "scan_done": self.index.scan_done,
                                    "scan_total": self.index.scan_total})
             if u.path == "/api/tree":
                 d, _ = self.index.peek()
-                return self._json({"folders": d["folders"], "meta": FOLDER_META})
+                return self._json({"folders": d["folders"], "meta": FOLDER_META, "root": d["root"]})
             if u.path == "/api/notulen/participants":
                 return self._json({"participants": self._participants_read()})
             if u.path == "/api/calendar":
@@ -2615,33 +2721,12 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(self._folder_info_data())
 
     def _folder_info_data(self):
-        root = self.index.root.resolve()
-        stats = {
-            "total": 0, "pdf": 0, "word": 0, "excel": 0,
-            "ppt": 0, "md": 0, "text": 0
-        }
-        for path in root.rglob("*"):
-            if not path.is_file() or path.name.startswith("~$") or path.name.startswith("."):
-                continue
-            ext = path.suffix.lower().lstrip(".")
-            if ext == "pdf":
-                stats["pdf"] += 1
-                stats["total"] += 1
-            elif ext in ("docx", "doc", "docm", "odt", "rtf"):
-                stats["word"] += 1
-                stats["total"] += 1
-            elif ext in ("xlsx", "xls", "xlsm", "ods", "csv", "tsv"):
-                stats["excel"] += 1
-                stats["total"] += 1
-            elif ext in ("pptx", "ppt", "pptm", "odp"):
-                stats["ppt"] += 1
-                stats["total"] += 1
-            elif ext in ("md", "markdown"):
-                stats["md"] += 1
-                stats["total"] += 1
-            elif ext in ("txt",):
-                stats["text"] += 1
-                stats["total"] += 1
+        data, _ = self.index.peek(refresh=False)
+        root = Path(data["root"])
+        stats = dict.fromkeys(("total", "pdf", "word", "excel", "ppt", "md", "text"), 0)
+        for rel, rec in data["notes"].items():
+            stats[rec.get("badge_class") or file_format_meta(Path(rel))[2]] += 1
+            stats["total"] += 1
         cfg_root = getattr(self, "config_root", None) or PROJECT
         return {
             "root": str(root),
@@ -2663,12 +2748,10 @@ class Handler(BaseHTTPRequestHandler):
         target = Path(p).resolve()
         if not target.is_dir():
             return self._json({"error": f"Folder tidak ditemukan atau bukan direktori: {target}"}, 404)
-        self.index.root = target
+        self.index.start_background_scan(target)
         self.sync.src = target
         self.sync.stamp_file = target / ".index" / "viewer_src_sig.json"
         save_saved_folder(getattr(self, "config_root", None) or PROJECT, target)
-        self.index.invalidate()
-        self.index.start_background_scan()
         info = self._folder_info_data()
         info["scanning"] = True
         return self._json(info)
@@ -2679,9 +2762,7 @@ class Handler(BaseHTTPRequestHandler):
             info = self._folder_info_data()
             st.update(info)
         else:
-            root = self.index.root.resolve()
-            st["root"] = str(root)
-            st["folder_name"] = root.name
+            st["folder_name"] = Path(st["root"]).name
         return self._json(st)
 
     def _folder_rescan(self):
@@ -2790,7 +2871,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "path di luar vault atau format tidak didukung"}, 403)
         if not target.is_file():
             return self._json({"error": "catatan tidak ada"}, 404)
-        d = self.index.get()
+        d, _ = self.index.peek(refresh=False)
+        if Path(d["root"]) != root:
+            return self._json({"error": "folder aktif sudah berubah"}, 409)
         text = read_viewable(target)
         fm, body = split_frontmatter(text)
         key = target.relative_to(root).as_posix()
@@ -2802,8 +2885,8 @@ class Handler(BaseHTTPRequestHandler):
                            "markdown": body.strip(), "backlinks": backlinks,
                            "links": resolved, "folder": rec.get("folder", ""),
                            "locations": rec.get("locations", []),
-                           "outline": rec.get("outline", []),
-                           "words": rec.get("words", 0),
+                           "outline": rec.get("outline") or outline_of(body),
+                           "words": rec.get("words") or len(body.split()),
                            "abs_path": str(target),
                            "format": rec.get("format", target.suffix.lower().lstrip(".")),
                            "format_label": rec.get("format_label", ""),

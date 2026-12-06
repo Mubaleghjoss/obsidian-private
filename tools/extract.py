@@ -463,7 +463,8 @@ def run_ocr(image: Path) -> dict:
         cp = subprocess.run(
             ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
              "-File", str(OCR_PS1), "-ImagePath", str(image)],
-            capture_output=True, text=True, timeout=180)
+            capture_output=True, text=True, timeout=180,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         out = (cp.stdout or "").strip()
         if cp.returncode != 0 or not out.startswith("{"):
             return {"ok": False, "error": (cp.stderr or out or "unknown")[:400],
