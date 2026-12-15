@@ -2802,11 +2802,13 @@ class Handler(BaseHTTPRequestHandler):
                 root_tk.attributes("-topmost", True)
             except Exception:
                 pass
-            selected = filedialog.askdirectory(
-                title="Pilih Folder Dokumen",
-                initialdir=str(self.index.root.resolve()),
-            ) or ""
-            root_tk.destroy()
+            try:
+                selected = filedialog.askdirectory(
+                    parent=root_tk, title="Pilih Target Folder", mustexist=True,
+                    initialdir=str(self.index.root.resolve()),
+                ) or ""
+            finally:
+                root_tk.destroy()
         except Exception as exc:
             return self._json({"error": f"Gagal membuka dialog folder: {exc}"}, 500)
         if selected:

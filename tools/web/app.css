@@ -589,6 +589,10 @@ body.resizing .split { pointer-events: auto; }
   display: flex; gap: 6px; align-items: center; margin-top: 6px;
 }
 .folder-input-row input { flex: 1; min-width: 0; margin-top: 0 !important; }
+@media (max-width: 600px) {
+  .folder-input-row { flex-wrap: wrap; }
+  .folder-input-row input { flex-basis: 100%; }
+}
 .folder-saved-wrap { margin-top: 12px; }
 .folder-saved-title { font-size: 12px; color: var(--muted, #94a3b8); margin-bottom: 6px; }
 .folder-quick-btns { display: flex; gap: 6px; flex-wrap: wrap; }

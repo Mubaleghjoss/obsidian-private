@@ -38,7 +38,7 @@ a = Analysis(
         'subprocess', 'sys', 'threading', 'time', 'urllib', 'urllib.parse',
         'webbrowser', 'zipfile', 'email.utils', 'csv', 'tempfile',
         'xml', 'xml.etree.ElementTree',
-        'fitz', 'docx', 'openpyxl', 'pptx', 'chardet', 'yaml', 'webview',
+        'fitz', 'docx', 'openpyxl', 'pptx', 'chardet', 'yaml', 'webview', 'tkinter.filedialog',
     ],
     hookspath=[],
     hooksconfig={},

@@ -1236,11 +1236,9 @@ $("#folderBrowseBtn")?.addEventListener("click", async () => {
   const btn = $("#folderBrowseBtn");
   if (btn) btn.disabled = true;
   try {
-    const res = await jpost("/api/folder/browse", {}, { timeout: 120000 });
-    if (res.path) {
-      const inp = $("#folderInput");
-      if (inp) inp.value = res.path;
-    }
+    const res = await jpost("/api/folder/browse", {}, { timeout: 600000 });
+    if (!res.path) return;
+    await scanTargetFolder(res.path);
   } catch (err) {
     flash(err.message, "err");
   } finally {
@@ -1263,12 +1261,15 @@ $("#folderBookmarkBtn")?.addEventListener("click", async () => {
   }
 });
 
-$("#folderScanBtn")?.addEventListener("click", async () => {
-  const btn = $("#folderScanBtn");
-  const p = $("#folderInput").value.trim();
+$("#folderScanBtn")?.addEventListener("click", () => scanTargetFolder($("#folderInput").value.trim()));
+
+async function scanTargetFolder(p) {
   if (!p) { flash("Path folder tidak boleh kosong.", "err"); return; }
   const st = $("#folderScanStatus");
+  const btn = $("#folderScanBtn");
+  const browse = $("#folderBrowseBtn");
   if (btn) btn.disabled = true;
+  if (browse) browse.disabled = true;
   st.innerHTML = "<span>Memulai pemindaian folder…</span>";
   try {
     const res = await jpost("/api/folder", { path: p }, { timeout: 60000 });
@@ -1278,6 +1279,9 @@ $("#folderScanBtn")?.addEventListener("click", async () => {
       return;
     }
 
+    $("#folderInput").value = res.root;
+    FOLDER_INFO_CACHE = res;
+    renderSavedFolders(res);
     if (STATS && STATS.root !== res.root) await reloadData({ refreshReader: false });
     let finalInfo = res;
     if (res.scanning) {
@@ -1319,8 +1323,9 @@ $("#folderScanBtn")?.addEventListener("click", async () => {
     flash(err.message, "err");
   } finally {
     if (btn) btn.disabled = false;
+    if (browse) browse.disabled = false;
   }
-});
+}
 
 $("#folderExtractBtn")?.addEventListener("click", async () => {
   const st = $("#folderScanStatus");
