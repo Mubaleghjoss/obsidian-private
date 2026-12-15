@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-APP_VERSION = "1.0.7"
+APP_VERSION = "1.0.8"
 DEFAULT_REPO = "Mubaleghjoss/obsidian-private"
 DEFAULT_ASSET = "ObsidianViewer.exe"
 CONFIG_NAME = "updater_config.json"
@@ -206,5 +206,7 @@ def download_and_schedule_replace(
         ["cmd.exe", "/c", str(bat)],
         creationflags=creationflags,
         close_fds=True,
+        # The replacement must unpack independently after the old one-file parent exits.
+        env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"},
     )
     return {"ok": True, "restarting": True, "staged": s_str, "target": t_str}

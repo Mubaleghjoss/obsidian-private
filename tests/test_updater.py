@@ -12,6 +12,19 @@ import updater
 
 
 class UpdaterTest(unittest.TestCase):
+    def test_restart_is_independent_of_old_bootloader(self):
+        import io
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch("updater.tempfile.gettempdir", return_value=tmp), \
+                 patch("urllib.request.urlopen", return_value=io.BytesIO(b"x" * 1000000)), \
+                 patch("updater.subprocess.Popen") as launch:
+                result = updater.download_and_schedule_replace(
+                    root, asset_url="https://example.com/app.exe", target_exe=root / "app.exe")
+            self.assertTrue(result["ok"])
+            env = launch.call_args.kwargs.get("env", {})
+            self.assertEqual(env.get("PYINSTALLER_RESET_ENVIRONMENT"), "1")
+
     def test_version_comparison(self):
         self.assertTrue(updater.is_newer_version("v1.0.1", "1.0.0"))
         self.assertTrue(updater.is_newer_version("1.2.0", "1.1.9"))
