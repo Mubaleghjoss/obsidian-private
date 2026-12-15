@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-APP_VERSION = "1.0.8"
+APP_VERSION = "1.0.9"
 DEFAULT_REPO = "Mubaleghjoss/obsidian-private"
 DEFAULT_ASSET = "ObsidianViewer.exe"
 CONFIG_NAME = "updater_config.json"
@@ -186,27 +186,36 @@ def download_and_schedule_replace(
     bat = Path(tempfile.gettempdir()) / f"obsidian_update_{pid}.cmd"
     t_str = str(target_exe)
     s_str = str(staged)
-    script = (
-        "@echo off\r\n"
-        "setlocal\r\n"
-        f":waitloop\r\n"
-        f"tasklist /FI \"PID eq {pid}\" 2>NUL | find /I \"{pid}\" >NUL\r\n"
-        "if not errorlevel 1 (\r\n"
-        "  timeout /t 1 /nobreak >NUL\r\n"
-        "  goto waitloop\r\n"
-        ")\r\n"
-        f"move /Y \"{s_str}\" \"{t_str}\" >NUL\r\n"
-        f"start \"\" \"{t_str}\"\r\n"
-        f"del \"%~f0\" >NUL 2>&1\r\n"
-    )
-    bat.write_text(script, encoding="utf-8")
+    # The one-file bootloader can keep the EXE locked after the Python PID exits.
+    # Only a successful replacement permits restart. Pass paths via the Unicode
+    # environment so cmd does not reinterpret non-ASCII names or percent signs.
+    script = r"""@echo off
+setlocal DisableDelayedExpansion
+set /a tries=0 >nul
+:replace
+move /Y "%VIEWER_STAGED%" "%VIEWER_TARGET%" >nul 2>&1
+if errorlevel 1 goto retry
+if exist "%VIEWER_STAGED%" goto retry
+start "" "%VIEWER_TARGET%"
+del "%~f0" >nul 2>&1 & exit /b 0
+:retry
+set /a tries+=1 >nul
+if %tries% geq 60 goto failed
+"%SystemRoot%\System32\ping.exe" -n 2 127.0.0.1 >nul
+goto replace
+:failed
+>"%VIEWER_TARGET%.update.log" echo Gagal mengganti EXE. Tutup semua Obsidian Viewer dan periksa izin folder.
+del "%~f0" >nul 2>&1 & exit /b 1
+"""
+    bat.write_text(script, encoding="ascii")
 
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     subprocess.Popen(
-        ["cmd.exe", "/c", str(bat)],
+        ["cmd.exe", "/d", "/c", str(bat)],
         creationflags=creationflags,
         close_fds=True,
         # The replacement must unpack independently after the old one-file parent exits.
-        env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"},
+        env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1",
+             "VIEWER_STAGED": s_str, "VIEWER_TARGET": t_str},
     )
     return {"ok": True, "restarting": True, "staged": s_str, "target": t_str}

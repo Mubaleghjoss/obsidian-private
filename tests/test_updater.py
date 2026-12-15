@@ -22,6 +22,10 @@ class UpdaterTest(unittest.TestCase):
                 result = updater.download_and_schedule_replace(
                     root, asset_url="https://example.com/app.exe", target_exe=root / "app.exe")
             self.assertTrue(result["ok"])
+            script = next(root.glob("*.cmd")).read_text(encoding="utf-8")
+            self.assertIn("if errorlevel 1 goto retry", script.lower())
+            self.assertLess(script.index("goto retry"), script.index("start "))
+            self.assertIn("exit /b 1", script)
             env = launch.call_args.kwargs.get("env", {})
             self.assertEqual(env.get("PYINSTALLER_RESET_ENVIRONMENT"), "1")
 
