@@ -29,7 +29,7 @@ class FoldersScreen extends StatefulWidget {
 
 class _FoldersScreenState extends State<FoldersScreen> {
   // Keep this in sync with pubspec.yaml. The updater compares GitHub release tags.
-  static const _appVersion = '1.0.12';
+  static const _appVersion = '1.0.13';
   static const _repo = 'Mubaleghjoss/obsidian-private';
 
   List<String> _folders = [];
@@ -45,6 +45,10 @@ class _FoldersScreenState extends State<FoldersScreen> {
   void initState() {
     super.initState();
     _load();
+    // Check once after the first frame; no dialog is shown when up to date.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _checkUpdate(showUpdateDialog: true);
+    });
   }
 
   Future<void> _load() async {
@@ -166,7 +170,7 @@ class _FoldersScreenState extends State<FoldersScreen> {
     return false;
   }
 
-  Future<void> _checkUpdate() async {
+  Future<void> _checkUpdate({bool showUpdateDialog = false}) async {
     setState(() {
       _updateStatus = 'Memeriksa rilis terbaru…';
       _pendingApkUrl = null;
@@ -203,6 +207,30 @@ class _FoldersScreenState extends State<FoldersScreen> {
                 : 'Sudah versi terbaru (v$_appVersion)';
           }
         });
+        if (showUpdateDialog && hasNewer && apkUrl != null && mounted) {
+          await showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('Pembaruan tersedia'),
+              content: Text(
+                'Obsidian Saku versi $tag sudah tersedia. Perbarui sekarang?',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Nanti'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    _downloadAndInstallUpdate();
+                  },
+                  child: const Text('Pasang Sekarang'),
+                ),
+              ],
+            ),
+          );
+        }
       } else {
         setState(() => _updateStatus = 'Gagal memeriksa update (HTTP ${resp.statusCode})');
       }
