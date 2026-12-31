@@ -29,7 +29,7 @@ class FoldersScreen extends StatefulWidget {
 
 class _FoldersScreenState extends State<FoldersScreen> {
   // Keep this in sync with pubspec.yaml. The updater compares GitHub release tags.
-  static const _appVersion = '1.0.11';
+  static const _appVersion = '1.0.12';
   static const _repo = 'Mubaleghjoss/obsidian-private';
 
   List<String> _folders = [];
