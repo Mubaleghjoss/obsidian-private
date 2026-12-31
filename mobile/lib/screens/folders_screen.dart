@@ -29,7 +29,7 @@ class FoldersScreen extends StatefulWidget {
 
 class _FoldersScreenState extends State<FoldersScreen> {
   // Keep this in sync with pubspec.yaml. The updater compares GitHub release tags.
-  static const _appVersion = '1.0.14';
+  static const _appVersion = '1.0.15';
   static const _repo = 'Mubaleghjoss/obsidian-private';
 
   List<String> _folders = [];
@@ -87,6 +87,41 @@ class _FoldersScreenState extends State<FoldersScreen> {
     );
     if (selected == null || selected.trim().isEmpty) return;
     await VaultDatabase.instance.addFolder(selected.trim());
+    await _rescan();
+  }
+
+  Future<void> _addWhatsAppMedia() async {
+    final granted = await _ensureStoragePermission();
+    if (!granted) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Izin akses semua berkas diperlukan untuk membaca media WhatsApp.')),
+        );
+      }
+      return;
+    }
+
+    const candidates = <String>[
+      '/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media',
+      '/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media',
+      '/storage/emulated/0/WhatsApp/Media',
+      '/storage/emulated/0/WhatsApp Business/Media',
+    ];
+    var added = 0;
+    for (final path in candidates) {
+      if (await Directory(path).exists()) {
+        await VaultDatabase.instance.addFolder(path);
+        added++;
+      }
+    }
+    if (added == 0) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Folder media WhatsApp tidak ditemukan di lokasi umum.')),
+        );
+      }
+      return;
+    }
     await _rescan();
   }
 
@@ -327,6 +362,11 @@ class _FoldersScreenState extends State<FoldersScreen> {
                       onPressed: _scanning ? null : _addRootStorage,
                       icon: const Icon(Icons.smartphone_outlined, size: 18),
                       label: const Text('Root Memori HP'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _scanning ? null : _addWhatsAppMedia,
+                      icon: const Icon(Icons.chat_outlined, size: 18),
+                      label: const Text('Media WhatsApp'),
                     ),
                     OutlinedButton.icon(
                       onPressed: _scanning ? null : _pickFolder,
