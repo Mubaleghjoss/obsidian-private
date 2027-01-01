@@ -76,7 +76,9 @@ jobs:
           set -euo pipefail
           apk=build/app/outputs/flutter-apk/app-release.apk
           test -s "$apk"
-          apksigner verify --verbose "$apk"
+          apksigner=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          test -x "$apksigner"
+          "$apksigner" verify --verbose "$apk"
           sha256sum "$apk"
 
       - name: Rename APK
