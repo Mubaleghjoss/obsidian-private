@@ -58,7 +58,6 @@ jobs:
           keyAlias=$ANDROID_KEY_ALIAS
           storeFile=$key_file
           EOF
-          trap 'rm -f "$key_file" android/key.properties' EXIT
 
       - name: Read version
         id: version
@@ -90,3 +89,9 @@ jobs:
           name: Obsidian Saku v${{ steps.version.outputs.version }}
           generate_release_notes: true
           files: ${{ env.APK_NAME }}
+
+      - name: Clean signing files
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/obsidian-release.jks" android/key.properties
